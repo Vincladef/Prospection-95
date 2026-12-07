@@ -22,14 +22,19 @@ export default async function syncUnifiedMailbox(_request: Request, _context: Co
     }
     let refreshed = 0;
     let historyPending = false;
-    let threadsExhausted = false;
+    let lastRefresh: Awaited<ReturnType<typeof refreshMailboxThread>> | undefined;
     for (let i = 0; i < threadLimit && Date.now() - started < 150_000; i++) {
-      if (!await refreshMailboxThread(() => { historyPending = true; })) { threadsExhausted = true; break; }
+      lastRefresh = await refreshMailboxThread(interactive, () => { historyPending = true; });
+      if (!lastRefresh) break;
       refreshed++;
     }
-    if (!queueExhausted || !threadsExhausted || historyPending) await workerGovernor.keepActive("unified");
+    // Requested and incomplete threads are claimed first. Hitting the limit
+    // with routine work alone is expected and can wait for the next window.
+    const catchup = !queueExhausted || lastRefresh === undefined || lastRefresh === "priority" || historyPending;
+    if (catchup) await workerGovernor.keepActive("unified");
     else await workerGovernor.rest("unified");
-    return workerResult(worker, { ok: true, operations, refreshed, historyPending });
+    console.info("worker_unified_sync", { operations, refreshed, historyPending, catchup, interactive });
+    return workerResult(worker, { ok: true, operations, refreshed, historyPending, catchup });
   } catch (error) {
     await workerGovernor.quotaFailure("unified", error);
     return workerFailure(worker, error);

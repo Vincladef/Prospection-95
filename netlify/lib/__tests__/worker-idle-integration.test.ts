@@ -80,10 +80,31 @@ describe("idle workers and bounded catch-up", () => {
   });
   it("does not put a partially imported conversation history to sleep", async () => {
     vi.mocked(processMailboxJob).mockResolvedValue(false);
-    vi.mocked(refreshMailboxThread).mockImplementationOnce(async onPending => { onPending?.(); return true; }).mockResolvedValue(false);
+    vi.mocked(refreshMailboxThread).mockImplementationOnce(async (_interactive, onPending) => { onPending(); return "routine"; }).mockResolvedValue(null);
     await unified(request(), context);
     expect(workerGovernor.keepActive).toHaveBeenCalledWith("unified");
     expect(workerGovernor.rest).not.toHaveBeenCalled();
+  });
+  it.each([["routine", false], ["priority", true]] as const)(
+    "sets the next poll after a full batch of %s threads", async (kind, catchup) => {
+      vi.mocked(processMailboxJob).mockResolvedValue(false);
+      vi.mocked(refreshMailboxThread).mockResolvedValue(kind);
+      const response = await unified(request(), context);
+      expect(await response.json()).toMatchObject({ ok: true, refreshed: 15, catchup });
+      expect(refreshMailboxThread).toHaveBeenCalledWith(false, expect.any(Function));
+      expect(workerGovernor[catchup ? "keepActive" : "rest"]).toHaveBeenCalledWith("unified");
+      expect(workerGovernor[catchup ? "rest" : "keepActive"]).not.toHaveBeenCalled();
+    },
+  );
+  it("keeps the existing interactive limit and prioritises queued operations", async () => {
+    vi.mocked(workerGovernor.isInteractive).mockResolvedValue(true);
+    vi.mocked(processMailboxJob).mockResolvedValue(true);
+    vi.mocked(refreshMailboxThread).mockResolvedValue("routine");
+    const response = await unified(request(), context);
+    expect(await response.json()).toMatchObject({ ok: true, operations: 3, refreshed: 1, catchup: true });
+    expect(refreshMailboxThread).toHaveBeenCalledOnce();
+    expect(refreshMailboxThread).toHaveBeenCalledWith(true, expect.any(Function));
+    expect(workerGovernor.keepActive).toHaveBeenCalledWith("unified");
   });
   it("does not let random SMTP pacing stagger an empty idle probe", async () => {
     vi.mocked(workerGovernor.shouldProbe).mockResolvedValue(true);

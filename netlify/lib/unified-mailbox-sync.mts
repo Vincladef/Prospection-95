@@ -96,28 +96,35 @@ export async function processMailboxJob():Promise<boolean>{
  return true;
 }
 
-export async function refreshMailboxThread(onHistoryPending?:()=>void):Promise<boolean>{
- const selected=await sqlOne<{id:string;token:string}>(`with candidate as (
-  select t.id from app.mailbox_threads t join app.gmail_accounts a on a.id=t.account_id
+export async function refreshMailboxThread(
+ interactive:boolean,onHistoryPending:()=>void,
+):Promise<"priority"|"routine"|null>{
+ const selected=await sqlOne<{id:string;token:string;priority:boolean}>(`with candidate as (
+  select t.id,work.priority from app.mailbox_threads t join app.gmail_accounts a on a.id=t.account_id
+  cross join lateral (select (t.refresh_requested_at is not null and
+    (t.refresh_attempt_at is null or t.refresh_requested_at>t.refresh_attempt_at)) or not t.history_complete as priority) work
   where a.deleted_at is null and a.credential_id is not null and a.status in ('active','suspended')
    and ${prospectionMailboxScope}
    and (t.refresh_attempt_at is null or t.refresh_attempt_at<clock_timestamp()-interval '2 minutes')
    and (t.sync_lease_expires_at is null or t.sync_lease_expires_at<clock_timestamp())
-   and (t.last_synced_at is null or t.last_synced_at<clock_timestamp()-interval '5 minutes'
-    or t.refresh_requested_at>t.refresh_attempt_at or not t.history_complete)
+   and (work.priority or t.last_synced_at is null or t.last_synced_at <
+    case when $1::boolean then clock_timestamp()-interval '5 minutes'
+    else date_bin(interval '15 minutes',clock_timestamp(),'2000-01-01'::timestamptz) end)
    and not exists(select 1 from app.mailbox_sync_jobs j where j.thread_id=t.id and j.status in ('pending','running'))
-  order by (t.refresh_requested_at>coalesce(t.refresh_attempt_at,'epoch')) desc nulls last,t.last_synced_at nulls first,t.last_message_at desc
+  order by work.priority desc,(t.refresh_requested_at>coalesce(t.refresh_attempt_at,'epoch')) desc nulls last,
+   t.last_synced_at nulls first,t.last_message_at desc,t.id
   for update of t skip locked limit 1)
   update app.mailbox_threads t set refresh_attempt_at=clock_timestamp(),sync_lease_token=gen_random_uuid(),sync_lease_expires_at=clock_timestamp()+interval '4 minutes'
-  from candidate where t.id=candidate.id returning t.id::text,t.sync_lease_token::text as token`);
- if(!selected)return false;
+  from candidate where t.id=candidate.id returning t.id::text,t.sync_lease_token::text as token,candidate.priority`,[interactive]);
+ if(!selected)return null;
+ const refreshKind=selected.priority?"priority":"routine";
  try{
-  const t=await context(selected.id);if(!t)return true;
+  const t=await context(selected.id);if(!t)return refreshKind;
   const state=await gmailThreadState({email:t.email,credentialId:t.credential_id,threadId:t.thread_id,identifiers:t.identifiers});
   const delta=await fetchMailboxDelta({email:t.email,credentialId:t.credential_id,cursor:{mailbox:"__UNIFIED_ALL__",lastUid:Number(t.history_uid),uidValidity:t.history_uidvalidity},
    maxMessages:25,...(state.threadId?{threadId:state.threadId}:{correspondent:t.correspondent})});
   await recordMailboxMessages({id:t.account_id,email:t.email,credentialId:t.credential_id},delta.messages);
-  if(delta.hasMore)onHistoryPending?.();
+  if(delta.hasMore)onHistoryPending();
   await sqlQuery(`update app.mailbox_threads set unread=$2,archived=$3,last_synced_at=clock_timestamp(),
    last_error_code=case when draft_remote_body is not null then 'gmail_draft_changed'
     when exists(select 1 from app.mailbox_sync_jobs where thread_id=$1::uuid and status='failed') then 'gmail_sync_failed' else null end,
@@ -132,5 +139,5 @@ export async function refreshMailboxThread(onHistoryPending?:()=>void):Promise<b
  }finally{
   await sqlQuery(`update app.mailbox_threads set sync_lease_token=null,sync_lease_expires_at=null where id=$1::uuid and sync_lease_token=$2::uuid`,[selected.id,selected.token]);
  }
- return true;
+ return refreshKind;
 }

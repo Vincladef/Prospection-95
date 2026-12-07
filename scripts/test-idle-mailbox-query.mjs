@@ -89,3 +89,55 @@ assert.equal(hint()[0], "f", "An uncertain SMTP result is never made retryable b
 sql("insert into app.outbox_jobs values ('pending','2026-11-19T08:05:00Z',null);");
 assert.equal(hint()[0], "t");
 console.log("PostgreSQL 17 dispatch hints: empty queue, future due date, current/expired leases and uncertain results passed");
+
+const unifiedSource = readFileSync("netlify/lib/unified-mailbox-sync.mts", "utf8");
+const unifiedMatch = unifiedSource.match(/export async function refreshMailboxThread[\s\S]*?sqlOne<[^>]+>\(\x60([\s\S]*?)\x60,\[interactive\]\)/);
+assert.ok(unifiedMatch, "Must exercise the current unified thread claim SQL");
+const { prospectionMailboxScope } = await import("../netlify/lib/mailbox-scope.mts");
+function claimThread(interactive) {
+  return sql(unifiedMatch[1].replace("${prospectionMailboxScope}", prospectionMailboxScope)
+    .replaceAll("clock_timestamp()", "app.fixture_clock()")
+    .replace("$1", interactive ? "true" : "false") + ";").map(row => {
+    const [id, , priority] = row.split(",");
+    return [id, priority];
+  });
+}
+sql(`
+  alter table app.email_messages add column id uuid, add column conversation_id uuid, add column mailbox_thread_id uuid,
+    add column direction text, add column kind text, add column source text;
+  alter table app.outbox_jobs add column message_id uuid, add column conversation_id uuid,
+    add column account_id uuid, add column job_kind text;
+  create table app.mailbox_threads (
+    id uuid primary key, conversation_id uuid, account_id uuid, history_complete boolean not null,
+    refresh_requested_at timestamptz, refresh_attempt_at timestamptz, last_synced_at timestamptz,
+    last_message_at timestamptz, sync_lease_expires_at timestamptz, sync_lease_token uuid
+  );
+  create table app.mailbox_sync_jobs (thread_id uuid, status text);
+  insert into app.mailbox_threads (id, conversation_id, account_id, history_complete, last_synced_at)
+    values ('${a}', '${a}', '${a}', true, app.fixture_clock()-interval '6 minutes'),
+           ('${b}', '${b}', '${a}', true, app.fixture_clock()-interval '20 minutes');
+  insert into app.email_messages
+    (id, conversation_id, mailbox_thread_id, sender_account_id, direction, kind, source, technical_confirmation)
+    select id, id, id, account_id, 'outbound', 'prospection', 'application', true from app.mailbox_threads;
+  insert into app.outbox_jobs (message_id, conversation_id, account_id, job_kind, status)
+    select id, id, account_id, 'prospection', 'completed' from app.mailbox_threads;
+`);
+assert.deepEqual(claimThread(false), [[b, "f"]], "Routine threads last synced in the quarter wait for the next window");
+assert.deepEqual(claimThread(false), [], "The current claim is still leased");
+assert.deepEqual(claimThread(true), [[a, "f"]], "Interactive use retains the five-minute refresh eligibility");
+
+sql(`
+  update app.mailbox_threads set sync_lease_expires_at=null,refresh_attempt_at=null;
+  update app.mailbox_threads set refresh_requested_at=app.fixture_clock() where id='${a}';
+`);
+assert.deepEqual(claimThread(false), [[a, "t"]], "An explicit refresh wins over routine work even with no previous attempt");
+
+sql(`
+  update app.mailbox_threads set sync_lease_expires_at=null,refresh_attempt_at=app.fixture_clock()-interval '3 minutes',
+    refresh_requested_at=null,last_synced_at=app.fixture_clock()-interval '1 minute',history_complete=false where id='${a}';
+  insert into app.mailbox_sync_jobs values ('${a}', 'pending');
+`);
+assert.deepEqual(claimThread(false), [[b, "f"]], "A pending mailbox job retains priority over refresh for its thread");
+sql("delete from app.mailbox_sync_jobs;");
+assert.deepEqual(claimThread(false), [[a, "t"]], "An incomplete history can continue during the same quarter");
+console.log("PostgreSQL 17 unified claims: quiet window, interactive refresh, manual request, leases and history priority passed");
