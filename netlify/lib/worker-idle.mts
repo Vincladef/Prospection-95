@@ -6,11 +6,13 @@ export type IdleWorker = "dispatch" | "mailboxes" | "unified" | "drafts";
 type Hint = { kind: "quiet" | "active" | "quota"; until: number; at: number };
 interface HintStore {
   get(key: string, options: { type: "json" }): Promise<unknown>;
-  setJSON(key: string, value: Hint): Promise<unknown>;
+  getWithMetadata(key: string, options: { type: "json" }): Promise<{ data: unknown; etag?: string } | null>;
+  setJSON(key: string, value: Hint, options?: { onlyIfNew: true } | { onlyIfMatch: string }): Promise<{ modified: boolean }>;
 }
 
 /** Hints control polling only. They never authorize an operation or replace a DB lease. */
 export function createWorkerGovernor(store: () => HintStore, now = Date.now) {
+  const nextBoundary = (at: number) => (Math.floor(at / IDLE_CHECK_MS) + 1) * IDLE_CHECK_MS;
   function valid(value: unknown, maxAge: number): value is Hint {
     if (!value || typeof value !== "object") return false;
     const hint = value as Partial<Hint>;
@@ -52,8 +54,21 @@ export function createWorkerGovernor(store: () => HintStore, now = Date.now) {
         return valid(value, ACTIVE_MS) && value.kind === "active" && value.until > now();
       } catch { warning(); return true; }
     },
+    async claimRoutineWindow(worker: IdleWorker): Promise<boolean> {
+      try {
+        const blobs = store();
+        const key = `${worker}-routine`;
+        const previous = await blobs.getWithMetadata(key, { type: "json" });
+        const at = now();
+        if (valid(previous?.data, IDLE_CHECK_MS) && previous.data.until > at) return false;
+        if (previous && !previous.etag) return true;
+        const options = previous?.etag ? { onlyIfMatch: previous.etag } : { onlyIfNew: true as const };
+        const result = await blobs.setJSON(key, { kind: "active", at, until: nextBoundary(at) }, options);
+        return result.modified;
+      } catch { warning(); return true; }
+    },
     rest(worker: IdleWorker, nextDueAt?: number) {
-      const boundary = (Math.floor(now() / IDLE_CHECK_MS) + 1) * IDLE_CHECK_MS;
+      const boundary = nextBoundary(now());
       const until = nextDueAt !== undefined && Number.isFinite(nextDueAt) && nextDueAt > now()
         ? Math.min(boundary, nextDueAt) : boundary;
       console.info("worker_idle_until", { worker, until: new Date(until).toISOString() });

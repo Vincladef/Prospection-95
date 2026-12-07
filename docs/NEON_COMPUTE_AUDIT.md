@@ -52,9 +52,12 @@ ou après deux minutes pendant une utilisation interactive. Les historiques non
 terminés restent prioritaires pour la reprise. La maintenance de rétention reste
 bornée et utilise la première fenêtre de quinze minutes de chaque journée UTC.
 Les files de synchronisation unifiées utilisent un lot borné équivalent à leur
-capacité précédente sur quinze minutes. Au repos, un fil à jour n'est éligible
-qu'à partir du quart d'heure suivant sa dernière synchronisation. Les demandes
-de rafraîchissement et les historiques incomplets passent en priorité. Quand
+capacité précédente sur quinze minutes pour les opérations en file. Au repos,
+un seul passage par quart d'heure peut lancer des rafraîchissements de routine,
+dans sa première minute, avec priorité aux fils les moins récemment synchronisés.
+Un fil à jour n'est éligible qu'à partir du quart d'heure suivant sa dernière
+synchronisation. Les demandes de rafraîchissement et les historiques
+incomplets passent en priorité. Quand
 le lot se termine sur un fil de routine, la suite attend le prochain quart
 d'heure. Les opérations en file et les pages historiques restantes peuvent
 maintenir la cadence minute. Les brouillons ont désormais un cron minute

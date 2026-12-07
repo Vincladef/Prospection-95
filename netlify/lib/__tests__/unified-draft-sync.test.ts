@@ -15,7 +15,7 @@ beforeEach(()=>{vi.resetAllMocks();m.one.mockResolvedValue(null);m.query.mockRes
  m.delta.mockResolvedValue({messages:[],lastUid:1,uidValidity:"1",hasMore:false});});
 it("routes scheduled refreshes through read-only draft observation",async()=>{
  m.one.mockResolvedValueOnce({id:"thread",token:"lease"}).mockResolvedValueOnce(thread).mockResolvedValueOnce(null);
- await refreshMailboxThread(false, vi.fn());expect(m.sync).toHaveBeenCalledWith(expect.objectContaining({mode:"observe",text:""}));
+ await refreshMailboxThread(false, true, vi.fn());expect(m.sync).toHaveBeenCalledWith(expect.objectContaining({mode:"observe",text:""}));
 });
 it("only passes save intent for a current versioned editor job",async()=>{
  m.one.mockResolvedValueOnce({id:"job",thread_id:"thread",kind:"draft",payload:{version:1},lease_token:"lease"})

@@ -7,9 +7,18 @@ describe("worker sleep hints", () => {
   function fixture() {
     let time = start;
     const records = new Map<string, unknown>();
+    const etags = new Map<string, string>();
     const storage = {
       get: vi.fn(async (key: string) => records.get(key) ?? null),
-      setJSON: vi.fn(async (key: string, value: unknown) => { records.set(key, value); }),
+      getWithMetadata: vi.fn(async (key: string) => records.has(key)
+        ? { data: records.get(key), etag: etags.get(key) } : null),
+      setJSON: vi.fn(async (key: string, value: unknown, options?: { onlyIfNew?: true; onlyIfMatch?: string }) => {
+        if (options?.onlyIfNew && records.has(key)) return { modified: false };
+        if (options?.onlyIfMatch && options.onlyIfMatch !== etags.get(key)) return { modified: false };
+        records.set(key, value);
+        etags.set(key, String(Number(etags.get(key) ?? 0) + 1));
+        return { modified: true };
+      }),
     };
     return { records, storage, governor: createWorkerGovernor(() => storage, () => time),
       advance: (ms: number) => { time += ms; } };
@@ -92,6 +101,17 @@ describe("worker sleep hints", () => {
     expect(await f.governor.shouldProbe("dispatch")).toBe(true);
     await f.governor.noteActivity();
     expect(await f.governor.shouldProbe("dispatch")).toBe(false);
+  });
+  it("allows only one routine batch per quarter, including concurrent starts and renewals", async () => {
+    const f = fixture();
+    for (let quarter = 0; quarter < 2; quarter++) {
+      const results = await Promise.all([
+        f.governor.claimRoutineWindow("unified"), f.governor.claimRoutineWindow("unified"),
+      ]);
+      expect(results).toEqual([true, false]);
+      expect(await f.governor.shouldRun("unified")).toBe(true);
+      f.advance(IDLE_CHECK_MS);
+    }
   });
 
 });

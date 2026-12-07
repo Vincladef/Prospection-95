@@ -91,13 +91,13 @@ assert.equal(hint()[0], "t");
 console.log("PostgreSQL 17 dispatch hints: empty queue, future due date, current/expired leases and uncertain results passed");
 
 const unifiedSource = readFileSync("netlify/lib/unified-mailbox-sync.mts", "utf8");
-const unifiedMatch = unifiedSource.match(/export async function refreshMailboxThread[\s\S]*?sqlOne<[^>]+>\(\x60([\s\S]*?)\x60,\[interactive\]\)/);
+const unifiedMatch = unifiedSource.match(/export async function refreshMailboxThread[\s\S]*?sqlOne<[^>]+>\(\x60([\s\S]*?)\x60,\[interactive,allowRoutine\]\)/);
 assert.ok(unifiedMatch, "Must exercise the current unified thread claim SQL");
 const { prospectionMailboxScope } = await import("../netlify/lib/mailbox-scope.mts");
-function claimThread(interactive) {
+function claimThread(interactive, allowRoutine = true) {
   return sql(unifiedMatch[1].replace("${prospectionMailboxScope}", prospectionMailboxScope)
     .replaceAll("clock_timestamp()", "app.fixture_clock()")
-    .replace("$1", interactive ? "true" : "false") + ";").map(row => {
+    .replace("$1", interactive ? "true" : "false").replace("$2", allowRoutine ? "true" : "false") + ";").map(row => {
     const [id, , priority] = row.split(",");
     return [id, priority];
   });
@@ -122,6 +122,7 @@ sql(`
   insert into app.outbox_jobs (message_id, conversation_id, account_id, job_kind, status)
     select id, id, account_id, 'prospection', 'completed' from app.mailbox_threads;
 `);
+assert.deepEqual(claimThread(false, false), [], "Other invocations cannot claim routine threads in the same window");
 assert.deepEqual(claimThread(false), [[b, "f"]], "Routine threads last synced in the quarter wait for the next window");
 assert.deepEqual(claimThread(false), [], "The current claim is still leased");
 assert.deepEqual(claimThread(true), [[a, "f"]], "Interactive use retains the five-minute refresh eligibility");
@@ -130,7 +131,7 @@ sql(`
   update app.mailbox_threads set sync_lease_expires_at=null,refresh_attempt_at=null;
   update app.mailbox_threads set refresh_requested_at=app.fixture_clock() where id='${a}';
 `);
-assert.deepEqual(claimThread(false), [[a, "t"]], "An explicit refresh wins over routine work even with no previous attempt");
+assert.deepEqual(claimThread(false, false), [[a, "t"]], "An explicit refresh can run without the routine window and with no previous attempt");
 
 sql(`
   update app.mailbox_threads set sync_lease_expires_at=null,refresh_attempt_at=app.fixture_clock()-interval '3 minutes',
@@ -139,5 +140,5 @@ sql(`
 `);
 assert.deepEqual(claimThread(false), [[b, "f"]], "A pending mailbox job retains priority over refresh for its thread");
 sql("delete from app.mailbox_sync_jobs;");
-assert.deepEqual(claimThread(false), [[a, "t"]], "An incomplete history can continue during the same quarter");
+assert.deepEqual(claimThread(false, false), [[a, "t"]], "An incomplete history can continue without the routine window");
 console.log("PostgreSQL 17 unified claims: quiet window, interactive refresh, manual request, leases and history priority passed");

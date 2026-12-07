@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Context } from "@netlify/functions";
 
 vi.mock("../worker-idle.mts", () => ({
-  workerGovernor: { shouldRun: vi.fn(), shouldProbe: vi.fn(), rest: vi.fn(), keepActive: vi.fn(), quotaFailure: vi.fn(), isInteractive: vi.fn(), noteActivity: vi.fn() },
+  workerGovernor: { shouldRun: vi.fn(), shouldProbe: vi.fn(), claimRoutineWindow: vi.fn(), rest: vi.fn(), keepActive: vi.fn(), quotaFailure: vi.fn(), isInteractive: vi.fn(), noteActivity: vi.fn() },
 }));
 vi.mock("../db.mts", () => ({ sqlOne: vi.fn(), sqlQuery: vi.fn(), sqlTransaction: vi.fn(), pingDatabase: vi.fn() }));
 vi.mock("../auth.mts", () => ({ isProductionOutboundEnabled: vi.fn(() => true) }));
@@ -45,6 +45,7 @@ describe("idle workers and bounded catch-up", () => {
     vi.mocked(workerGovernor.shouldRun).mockResolvedValue(true);
     vi.mocked(workerGovernor.isInteractive).mockResolvedValue(false);
     vi.mocked(workerGovernor.shouldProbe).mockResolvedValue(false);
+    vi.mocked(workerGovernor.claimRoutineWindow).mockResolvedValue(true);
     vi.mocked(recoverReplyContent).mockResolvedValue(0);
     vi.mocked(recoverFalseSentDraft).mockResolvedValue(undefined as never);
     vi.mocked(sqlQuery).mockResolvedValue([]);
@@ -80,7 +81,7 @@ describe("idle workers and bounded catch-up", () => {
   });
   it("does not put a partially imported conversation history to sleep", async () => {
     vi.mocked(processMailboxJob).mockResolvedValue(false);
-    vi.mocked(refreshMailboxThread).mockImplementationOnce(async (_interactive, onPending) => { onPending(); return "routine"; }).mockResolvedValue(null);
+    vi.mocked(refreshMailboxThread).mockImplementationOnce(async (_interactive, _allowRoutine, onPending) => { onPending(); return "routine"; }).mockResolvedValue(null);
     await unified(request(), context);
     expect(workerGovernor.keepActive).toHaveBeenCalledWith("unified");
     expect(workerGovernor.rest).not.toHaveBeenCalled();
@@ -91,11 +92,33 @@ describe("idle workers and bounded catch-up", () => {
       vi.mocked(refreshMailboxThread).mockResolvedValue(kind);
       const response = await unified(request(), context);
       expect(await response.json()).toMatchObject({ ok: true, refreshed: 15, catchup });
-      expect(refreshMailboxThread).toHaveBeenCalledWith(false, expect.any(Function));
+      expect(refreshMailboxThread).toHaveBeenCalledWith(false, true, expect.any(Function));
       expect(workerGovernor[catchup ? "keepActive" : "rest"]).toHaveBeenCalledWith("unified");
       expect(workerGovernor[catchup ? "rest" : "keepActive"]).not.toHaveBeenCalled();
     },
   );
+  it("allows an overlapping invocation to process priority work only", async () => {
+    vi.mocked(workerGovernor.claimRoutineWindow).mockResolvedValue(false);
+    vi.mocked(processMailboxJob).mockResolvedValue(false);
+    vi.mocked(refreshMailboxThread).mockResolvedValueOnce("priority").mockResolvedValue(null);
+    await unified(request(), context);
+    expect(processMailboxJob).toHaveBeenCalled();
+    expect(refreshMailboxThread).toHaveBeenCalledWith(false, false, expect.any(Function));
+  });
+  it("stops claiming routine threads after the first minute of a background batch", async () => {
+    const time = vi.spyOn(Date, "now").mockReturnValue(0);
+    try {
+      vi.mocked(processMailboxJob).mockResolvedValue(false);
+      vi.mocked(refreshMailboxThread).mockImplementationOnce(async () => {
+        time.mockReturnValue(60_000);
+        return "routine";
+      }).mockResolvedValue(null);
+      await unified(request(), context);
+      expect(refreshMailboxThread).toHaveBeenNthCalledWith(1, false, true, expect.any(Function));
+      expect(refreshMailboxThread).toHaveBeenNthCalledWith(2, false, false, expect.any(Function));
+      expect(workerGovernor.rest).toHaveBeenCalledWith("unified");
+    } finally { time.mockRestore(); }
+  });
   it("keeps the existing interactive limit and prioritises queued operations", async () => {
     vi.mocked(workerGovernor.isInteractive).mockResolvedValue(true);
     vi.mocked(processMailboxJob).mockResolvedValue(true);
@@ -103,7 +126,8 @@ describe("idle workers and bounded catch-up", () => {
     const response = await unified(request(), context);
     expect(await response.json()).toMatchObject({ ok: true, operations: 3, refreshed: 1, catchup: true });
     expect(refreshMailboxThread).toHaveBeenCalledOnce();
-    expect(refreshMailboxThread).toHaveBeenCalledWith(true, expect.any(Function));
+    expect(refreshMailboxThread).toHaveBeenCalledWith(true, true, expect.any(Function));
+    expect(workerGovernor.claimRoutineWindow).not.toHaveBeenCalled();
     expect(workerGovernor.keepActive).toHaveBeenCalledWith("unified");
   });
   it("does not let random SMTP pacing stagger an empty idle probe", async () => {
