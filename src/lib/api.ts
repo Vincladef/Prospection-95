@@ -1,5 +1,5 @@
 import { getAccessToken } from "./auth";
-import type { ApiErrorPayload, BlacklistPage, Campaign, DashboardData, GmailTestSendResult, GmailVerificationResult, ImportPreview,MailboxPage,MailboxDetail } from "../types";
+import type { ApiErrorPayload, BlacklistPage, Campaign, DashboardData, GmailTestSendResult, GmailVerificationResult, ImportPreview,PlacementDashboard,MailboxPage,MailboxDetail } from "../types";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -128,6 +128,11 @@ export const api = {
     }),
   deleteProvider: (id: string) =>
     request(`/providers/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  placement: (days: 7 | 30 | 90) => request<PlacementDashboard>(`/placement?days=${days}`),
+  requestPlacement: (input: { accountId: string; service: string; requestKey: string; publicResultsAccepted: boolean }) =>
+    request<{ id: string }>("/placement", { method: "POST", body: JSON.stringify(input) }),
+  setPlacementAutomation: (service: string, enabled: boolean, publicResultsAccepted: boolean) =>
+    request(`/placement/${encodeURIComponent(service)}`, { method: "PATCH", body: JSON.stringify({ enabled, publicResultsAccepted }) }),
   syncBobwork: () =>
     request<{ ok: true; records: number; resources: string[]; observedAt: string | null }>("/bobwork/sync", { method: "POST" }),
   uploadInstructionAttachment: (input: { file: File; scope: "global" | "campaign"; campaignId?: string | null; fieldKey: string }) => {

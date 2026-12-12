@@ -809,3 +809,22 @@ repli localhost reste réservé au développement. Avant publication, vérifier 
 le JavaScript compilé contient l'URL publique attendue et que les fichiers publiés
 correspondent aux artefacts contrôlés. La branche et le chemin Neon Auth doivent
 rester ceux de la production afin de conserver l'identité et les sessions.
+
+## Placement sur boîtes témoins
+
+Le panneau **Tests & réception** présente le taux de spam sur 7, 30 ou
+90 jours, le nombre de tests, la couverture par messagerie et l’état des
+diagnostics. Les classifications publiques d’Email Spam Tester passent par
+GMass. Utiliser uniquement le message technique généré par le backend.
+Le propriétaire peut consentir à un test unique ou autoriser les tests
+techniques de l’agent pour un fournisseur. Les deux autorisations se
+renseignent séparément.
+
+Le worker `sync-placement` partage les créneaux Neon de trente minutes.
+Il traite jusqu’à trois travaux dus et relit les rapports avec leur référence
+stockée en privé. Une allocation ambiguë ou un SMTP ambigu ne déclenche
+aucun renvoi automatique. Les délais de l’API et le plafond journalier de
+placement sont suivis par service. Le cap local du test est de 40 boîtes.
+Les commandes d’envoi commercial et les autorisations globales gardent leur
+rôle. Pour suspendre les nouveaux contrôles, mettre
+`PLACEMENT_DIAGNOSTICS_ENABLED=false` dans les Variables Functions de Netlify.

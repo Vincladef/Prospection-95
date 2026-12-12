@@ -1,0 +1,76 @@
+import { z } from "zod";
+import type { AdminIdentity } from "./auth.mts";
+import { auditEvent } from "./audit.mts";
+import { sqlOne } from "./db.mts";
+import { envFlag } from "./env.mts";
+import { HttpError, json, parseJson } from "./http.mts";
+
+const serviceCode = z.enum(["email_spam_tester", "inbox_check"]);
+const requestSchema = z.object({
+  accountId: z.uuid(),
+  service: serviceCode,
+  requestKey: z.uuid(),
+  publicResultsAccepted: z.boolean().default(false),
+});
+
+const conflicts: Record<string, string> = {
+  placement_cooldown: "Un test est déjà en cours ou a démarré dans les dernières 24 heures pour cette adresse.",
+  placement_sender_not_available: "Ce compte expéditeur est indisponible.",
+  placement_sending_disabled: "Les envois sont arrêtés dans Prospection 95.",
+  placement_public_consent_required: "Ce fournisseur exige d’accepter la publication des métadonnées du test.",
+  placement_service_not_available: "Ce fournisseur n’est pas disponible.",
+  placement_idempotency_conflict: "Cette demande correspond à un autre test.",
+};
+
+export async function placementDashboard(request: Request): Promise<Response> {
+  const period = Number(new URL(request.url).searchParams.get("days") ?? 30);
+  if (![7, 30, 90].includes(period)) throw new HttpError(400, "invalid_placement_period", "Choisis une période de 7, 30 ou 90 jours.");
+  const data = await sqlOne<{
+    services: unknown[];
+    summary: unknown[];
+    tests: unknown[];
+  }>(`select
+    (select coalesce(jsonb_agg(to_jsonb(s) order by priority),'[]') from agent_api.placement_services s) as services,
+    (select coalesce(jsonb_agg(to_jsonb(r) order by account_id,service,mailbox_provider nulls first),'[]')
+      from agent_api.placement_summary(clock_timestamp()-make_interval(days=>$1),clock_timestamp()) r) as summary,
+    (select coalesce(jsonb_agg(to_jsonb(c) order by requested_at desc,id desc),'[]') from
+      (select * from agent_api.placement_checks order by requested_at desc,id desc limit 25) c) as tests`, [period]);
+  return json({ ...data, enabled: envFlag("PLACEMENT_DIAGNOSTICS_ENABLED", true) });
+}
+
+export async function requestPlacement(request: Request, identity: AdminIdentity, requestId: string): Promise<Response> {
+  if (!envFlag("PLACEMENT_DIAGNOSTICS_ENABLED", true)) throw new HttpError(423, "placement_disabled", "Les tests de placement sont désactivés.");
+  const value = await parseJson(request, requestSchema);
+  let row: { id: string } | null;
+  try {
+    row = await sqlOne<{ id: string }>(
+      "select app.request_placement_check($1,$2,null,$3,null,$4,$5) as id",
+      [value.accountId, value.service, `owner-placement:${value.requestKey}`, identity.subject, value.publicResultsAccepted],
+    );
+  } catch (error) {
+    const code = error instanceof Error ? error.message : "";
+    if (conflicts[code]) throw new HttpError(409, code, conflicts[code]);
+    throw error;
+  }
+  if (!row) throw new Error("placement_request_missing");
+  await auditEvent({ actor: identity.email, requestId, action: "placement_requested",
+    entityType: "placement_check", entityId: row.id, metadata: { service: value.service, publicResultsAccepted: value.publicResultsAccepted } });
+  return json(row, 202);
+}
+
+export async function setPlacementAutomation(request: Request, service: string, identity: AdminIdentity, requestId: string): Promise<Response> {
+  const code = serviceCode.parse(service);
+  const value = await parseJson(request, z.object({ enabled: z.boolean(), publicResultsAccepted: z.boolean().default(false) }));
+  if (code === "email_spam_tester" && value.enabled && !value.publicResultsAccepted) {
+    throw new HttpError(409, "placement_public_consent_required", conflicts.placement_public_consent_required);
+  }
+  const row = await sqlOne(`with updated as (
+      update app.placement_services set automatic_enabled=$2 where code=$1 returning code,automatic_enabled
+    ), cancelled as (
+      update app.placement_checks c set status='failed',error_code='placement_automation_disabled'
+      from updated s where c.service=s.code and not s.automatic_enabled and c.agent_run_id is not null and c.status='queued'
+    ) select * from updated`, [code, value.enabled]);
+  await auditEvent({ actor: identity.email, requestId, action: "placement_automation_changed",
+    entityType: "placement_service", entityId: code, metadata: value });
+  return json(row);
+}

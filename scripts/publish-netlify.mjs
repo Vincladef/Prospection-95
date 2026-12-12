@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 
 const SITE_ID = "6c63e64a-e307-4422-88a9-4a6f54667cb2";
 const APP_URL = "https://prospection-95.netlify.app";
-const EXPECTED = ["api", "dispatch-outbox", "reading-session", "sync-bobwork", "sync-drafts", "sync-mailboxes", "sync-unified-mailbox", "track-click", "track-open"].sort();
+const EXPECTED = ["api", "dispatch-outbox", "reading-session", "sync-bobwork", "sync-drafts", "sync-mailboxes", "sync-placement", "sync-unified-mailbox", "track-click", "track-open"].sort();
 const sha = process.env.GITHUB_SHA;
 if (!sha || process.env.GITHUB_REF !== "refs/heads/main") throw new Error("Publication requires the main workflow commit.");
 const head = execFileSync("git", ["ls-remote", "origin", "refs/heads/main"], { encoding: "utf8" }).trim().split(/\s+/)[0];
@@ -44,8 +44,8 @@ if (deployed.state !== "ready" || !deployed.edge_functions_present) throw new Er
 const functions = await api("/sites/" + SITE_ID + "/functions");
 const entries = Array.isArray(functions) ? functions : functions.functions;
 const names = entries.map(entry => entry.name ?? entry.n).sort();
-if (JSON.stringify(names) !== JSON.stringify(EXPECTED)) throw new Error("Published functions differ from the nine validated functions.");
-if (!Array.isArray(deployed.function_schedules) || deployed.function_schedules.length !== 5) throw new Error("The five worker schedules were not preserved.");
+if (JSON.stringify(names) !== JSON.stringify(EXPECTED)) throw new Error("Published functions differ from the validated functions.");
+if (!Array.isArray(deployed.function_schedules) || deployed.function_schedules.length !== 6) throw new Error("The six worker schedules were not preserved.");
 const healthResponse = await fetch(APP_URL + "/api/health", { cache: "no-store", signal: AbortSignal.timeout(30_000) });
 const health = await healthResponse.json();
 if (!healthResponse.ok || health.database !== null || health.databaseChecked !== false) throw new Error("The public health check is not the checked, database-free version.");

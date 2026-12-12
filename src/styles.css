@@ -6084,3 +6084,13 @@ body {
 .campaign-sourcing-metric strong small {font-size:13px;font-weight:400;color:#555}
 .campaign-sourcing-footnote {grid-column:1/-1;color:#444;font-size:11px}
 @media(max-width:720px){.campaign-sourcing-strip{grid-template-columns:1fr}}
+
+.placement-panel { padding: 12px; margin-block: 12px; border: 1px solid #808080; }
+.placement-panel h3 { margin: 0 0 10px; }
+.placement-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+.placement-toolbar select { max-width: 100%; }
+.placement-panel .check-field, .placement-automation, .placement-table-scroll { margin-block: 10px; }
+.placement-table-scroll { overflow-x: auto; }
+.placement-table { border-collapse: collapse; width: 100%; font-size: .9em; }
+.placement-table th, .placement-table td { border: 1px solid #aaa; padding: 4px 6px; white-space: nowrap; text-align: left; }
+.placement-table thead th { background: #d4d0c8; }

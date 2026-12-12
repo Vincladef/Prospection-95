@@ -353,3 +353,54 @@ export interface EngagementMetrics {
  proxyOpenRequests:number;automatedOpenRequests:number;directOpenRequests:number;
  meanOpenIntervalSeconds:number|null;delaySamples:number;meanOpenToClickSeconds:number|null;
 }
+
+export interface PlacementService {
+  code: string;
+  name: string;
+  priority: number;
+  publishes_results: boolean;
+  daily_test_budget: number;
+  automatic_enabled: boolean;
+  create_blocked_until: string | null;
+  read_blocked_until: string | null;
+  last_error_code: string | null;
+  last_available_count: number | null;
+  last_available_at: string | null;
+}
+
+export interface PlacementSummary {
+  account_id: string;
+  service: string;
+  mailbox_provider: string | null;
+  checks: number;
+  measured_checks: number;
+  inbox: number;
+  spam: number;
+  other: number;
+  not_received: number;
+  pending: number;
+  unknown: number;
+  not_sent: number;
+  spam_rate: number | null;
+  lower_bound: number | null;
+  upper_bound: number | null;
+}
+
+export interface PlacementCheck {
+  id: string;
+  account_id: string;
+  service: string;
+  status: string;
+  requested_at: string;
+  smtp_state: string | null;
+  report_status: string | null;
+  observed_at: string | null;
+  error_code: string | null;
+}
+
+export interface PlacementDashboard {
+  enabled: boolean;
+  services: PlacementService[];
+  summary: PlacementSummary[];
+  tests: PlacementCheck[];
+}

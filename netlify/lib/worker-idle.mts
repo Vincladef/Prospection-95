@@ -5,7 +5,7 @@ export const IDLE_CHECK_MS = IDLE_CHECK_MINUTES * 60_000;
 export const IDLE_CHECK_INTERVAL = `${IDLE_CHECK_MINUTES} minutes`;
 const QUOTA_BACKOFF_MS = 15 * 60_000;
 const ACTIVE_MS = 3 * 60_000;
-export type IdleWorker = "dispatch" | "mailboxes" | "unified" | "drafts";
+export type IdleWorker = "dispatch" | "mailboxes" | "unified" | "drafts" | "placement";
 type Hint = { kind: "quiet" | "active" | "quota"; until: number; at: number };
 interface HintStore {
   get(key: string, options: { type: "json" }): Promise<unknown>;

@@ -2,6 +2,54 @@
 
 Ce document est le contrat opérationnel de la planification ChatGPT chargée de la délivrabilité. Son rôle PostgreSQL LOGIN est membre uniquement de `prospection95_agent`. TinyFish est utilisé depuis ChatGPT ; il n'existe pas d'API TinyFish dans le backend.
 
+## Mesures de placement
+
+Email Spam Tester est le vérificateur de placement prioritaire. Inbox Check
+reste sélectionnable. Utilise `agent_api.placement_services` pour lire l’ordre,
+les délais de disponibilité et l’autorisation d’automatisation accordée par
+le propriétaire. Le backend utilise directement l’API officielle et envoie un
+message technique aux seules boîtes témoins allouées. Le propriétaire autorise
+explicitement le partage des métadonnées publiques pour Email Spam Tester.
+
+Commence un run `deliverability`, puis lis `agent_api.placement_checks` et
+`agent_api.placement_observations`. Demande un test lorsqu’il ajoute de
+l’information, par exemple après un changement, une divergence entre
+messageries ou une observation ancienne. Espace les diagnostics stables.
+Le délai de sécurité par adresse est de 24 heures après le début du test.
+La date souhaitée reste ajustable pour chaque nouvelle demande. La file
+respecte aussi les horaires du compte pour les tests planifiés par l’agent,
+les pauses, les quotas et l’arrêt d’urgence.
+
+```sql
+SELECT agent_api.request_placement_check(
+  $account_id, NULL, $desired_start, $stable_key, $run_id
+);
+SELECT * FROM agent_api.placement_summary(
+  now() - interval '30 days', now()
+) WHERE account_id = $account_id;
+```
+
+Le service NULL sélectionne le premier fournisseur autorisé. Une demande
+explicite peut nommer `email_spam_tester` ou `inbox_check`. Relis un test en
+cours lors du prochain passage de l’agent. Les tests dus sont alloués ou
+relus par lots aux créneaux Neon de trente minutes. Les résultats sont
+historisés par adresse, service, messagerie et date. Promotions et les
+autres onglets de Gmail comptent comme boîte de réception.
+
+Le taux est la moyenne des taux par test parmi les copies reçues et classées.
+Lis aussi le nombre de tests mesurés, les copies non reçues et la couverture
+des fournisseurs. L’intervalle de Hoeffding à 95 % est indicatif et suppose
+des tests indépendants. Plusieurs boîtes du même test contribuent à une
+seule observation de taux. Le résultat décrit le panel et le message
+technique. Les états en attente, inconnus, non reçus et non envoyés restent
+distincts.
+
+Référence une mesure réelle par `{"kind":"placement","id":"uuid-du-test"}`
+dans la décision de volume. Un test comporte une preuve de placement une
+fois qu’un dossier a été observé pour une copie. Les rapports historiques
+restent consultables comme contexte. La demande seule et l’acceptation SMTP
+ne constituent pas une mesure de placement.
+
 ## Mission et séparation des responsabilités
 
 L'agent choisit les contrôles utiles, consulte les vérificateurs autorisés, interprète les résultats, enregistre les limites et peut appliquer une pause protectrice en cas d'incident sérieux confirmé.
@@ -15,12 +63,12 @@ Il ne doit jamais :
 - réactiver un compte suspendu ;
 - modifier les schémas ou écrire dans les tables `app`, `vault` ou `audit`.
 
-Le backend envoie les diagnostics avec la même file, les mêmes quotas et le même arrêt global que la prospection. Une demande n'est jamais une confirmation d'envoi.
+Le backend traite les nouveaux diagnostics de placement avec un budget distinct du budget commercial et les protections du compte. Les anciennes demandes manuelles utilisent le circuit décrit plus bas.
 
 ## Cycle obligatoire
 
 1. Ouvrir/reprendre un run avec `agent_api.begin_run('deliverability', ...)`.
-2. Relire comptes, incidents, BobWork, catalogue, limites, rapports et opérations en attente.
+2. Relire comptes, incidents, mesures de placement, limites et opérations en attente.
 3. Prioriser les incidents sérieux, comptes nouveaux/modifiés, résultats anciens et contrôles redevenus éligibles.
 4. Éviter les tests redondants ; diversifier les sources qui mesurent réellement des dimensions complémentaires.
 5. Enregistrer chaque demande, refus, limite, rapport et incident avec une clé stable.
@@ -186,8 +234,7 @@ Le compte rendu final est bref, en français, et sépare : observations confirm�
 À chaque passage, relire `agent_api.account_volume_policy`, les dernières
 observations de CHAQUE fournisseur et leur historique utile depuis
 `agent_api.deliverability_evidence`, ainsi que l'historique
-`agent_api.deliverability_decisions`. Les sources sont BobWork, les rapports
-externes et les tentatives SMTP, avec identifiants, dates et données réelles.
+`agent_api.deliverability_decisions`. Les sources comprennent les mesures de placement, les rapports historiques et les tentatives SMTP, avec identifiants et dates.
 Ne pas confondre connexion BobWork, préchauffage et placement réellement mesuré.
 
 Décider librement pour chaque compte : maintenir, réduire, suspendre ou augmenter
@@ -211,8 +258,7 @@ une moyenne de mesures incompatibles. Laisser NULL si les sources ne permettent
 pas une synthèse honnête. Expliquer le score, les limites des sources, la décision
 et le volume choisi dans rationale. `evidence` référence les observations réelles :
 `[{"kind":"bobwork","id":"uuid"},{"kind":"diagnostic","id":"uuid"},{"kind":"smtp","id":"uuid"}]`.
-Inclure les derniers BobWork et rapport externe disponibles, et les sources
-historiques utiles. Ne pas inventer d'identifiant, de métrique ni de succès.
+Privilégier les mesures de placement disponibles et les sources historiques utiles. Sans mesure de placement dans la décision, joindre les dernières observations historiques exigées par le contrat. Ne pas inventer d'identifiant, de métrique ni de succès.
 
 Le backend applique le minimum du budget IA, du plafond quotidien utilisateur et
 de son plafond de préchauffage, en conservant horaires, quotas partagés et pauses.

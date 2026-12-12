@@ -103,7 +103,10 @@ export type SmtpResult =
   | { state: "uncertain"; code: string }
   | { state: "blocked"; code: string };
 
-export async function sendGmailMessage(message: OutboundEmail, beforeCommit?: () => Promise<boolean>): Promise<SmtpResult> {
+export async function sendGmailMessage(
+  message: OutboundEmail | (Omit<OutboundEmail, "recipient"> & { recipient: string[] }),
+  beforeCommit?: () => Promise<boolean>,
+): Promise<SmtpResult> {
   if (!isProductionOutboundEnabled()) {
     throw new HttpError(423, "outbound_disabled", "Les envois sont désactivés côté serveur.");
   }
@@ -140,7 +143,7 @@ export async function sendGmailMessage(message: OutboundEmail, beforeCommit?: ()
           connection.once("error",reject);
           connection.login({user:message.fromEmail,pass:password},error=>{connection.removeListener("error",reject);if(error)reject(error);else resolve();});
         });
-        const sent=await sendWithCommitGate(connection,{from:message.fromEmail,to:[message.recipient]},compiled.message as Buffer,async()=>{
+        const sent=await sendWithCommitGate(connection,{from:message.fromEmail,to:Array.isArray(message.recipient) ? message.recipient : [message.recipient]},compiled.message as Buffer,async()=>{
           try {commitBlocked=!await beforeCommit();}catch{commitBlocked=true;}
           return !commitBlocked;
         });

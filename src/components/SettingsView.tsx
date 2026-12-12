@@ -2,6 +2,7 @@ import { FormEvent, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import type { AppSettings, DeliverabilityProvider, GmailAccount, ImportPreview, InstructionAttachment, Prospect } from "../types";
 import { InstructionAttachments } from "./InstructionAttachments";
+import { PlacementPanel } from "./PlacementPanel";
 import { BlacklistTable } from "./BlacklistTable";
 import { BobworkHistoryChart } from "./BobworkHistoryChart";
 
@@ -493,6 +494,7 @@ function DeliverabilityPanel({ providers, accounts, onMutated }: { providers: De
     <div className="settings-panel">
       <div className="panel-heading"><div><h2>Tests de délivrabilité &amp; boîtes réceptrices</h2><p>Infrastructure commune à tous les comptes Gmail expéditeurs. Les résultats restent individuels pour chaque adresse d’envoi.</p></div><span className="panel-stamp">PARAMÈTRES GLOBAUX</span></div>
       {message ? <div className="win-alert info" role="status">{message}</div> : null}
+      <PlacementPanel accounts={accounts} />
       <div className="deliverability-grid receivers-only">
         <fieldset className="win-group">
           <legend>Boîtes réceptrices</legend>
