@@ -153,3 +153,64 @@ La publication exige le commit courant de main et vérifie ensuite la version
 publiée, les neuf fonctions, les cinq planifications, l'Edge Function et le
 health-check sans SQL. Les variables de production du site restent héritées.
 `.netlify/` reste ignoré par Git.
+
+## Production au 12 décembre 2026
+
+Le journal d’opérations Neon montre une première session continue du 1er décembre
+à 00 h 01 UTC au 7 décembre à 01 h 00 UTC, soit 145 heures à 0,25 CU.
+Les correctifs publiés le 7 décembre ont rétabli les suspensions. Du 8 au
+11 décembre, les cycles démarrage–suspension représentent encore en moyenne
+16 heures de calcul par jour, soit 4 CU-heures par jour. Le total de la
+période est de 58,0 CU-heures au moment de la mesure. L’API agrégée par jour
+est réservée aux forfaits Scale et suivants. Les durées par jour sont
+reconstituées à partir des opérations du seul endpoint de production.
+
+La production utilisait déjà le délai de cinq minutes du plan gratuit.
+`suspend_timeout_seconds=0` applique le délai du plan et `-1` désactiverait
+la suspension. Le plan gratuit ne permet pas de personnaliser cette valeur.
+
+Les logs Netlify de 12 h 15 à 13 h 13 UTC montrent 47 rafraîchissements de
+fils unifiés pour zéro opération en file. Le dispatcher voyait 111 messages
+de prospection et deux diagnostics arrivés à échéance sur des comptes dont
+le plafond effectif était déjà nul. Les brouillons existants étaient vérifiés
+sur plusieurs minutes successives. Le polling de l’interface s’arrêtait
+déjà à l’inactivité. La lecture SQL ponctuelle n’a relevé aucune session
+applicative persistante et aucun passage des agents dans les sept derniers jours.
+
+### Réglages des workers
+
+- Les sondes à vide partagent les fenêtres UTC `:00` et `:30`. Une échéance
+  SMTP connue peut déclencher une vérification plus tôt. Les baux en cours
+  conservent leur chemin de réconciliation.
+- Le dispatcher n’annonce plus comme expédiables les travaux sur un compte
+  indisponible ou avec un plafond effectif à zéro. Les règles SMTP effectives,
+  les horaires et les autorisations restent appliqués par les fonctions SQL.
+- La boîte unifiée examine les fils à jour en arrière-plan une fois par heure.
+  Les demandes explicites et les historiques incomplets gardent leur priorité.
+  Les synchronisations IMAP incrémentales et les contrôles avant envoi continuent.
+- Les brouillons existants sont contrôlés par lots courts. Les demandes de
+  création et les reprises restent prioritaires. Le nettoyage de rétention
+  est réservé à une invocation quotidienne.
+- La lecture planifiée de BobWork partage un réveil à l’heure ronde et s’arrête
+  avant tout accès SQL si la clé manque. L’actualisation manuelle reste disponible.
+
+Deux réveils par heure, d’une durée active de six à huit minutes chacun, coûtent
+environ 37 à 50 CU-heures sur 31 jours à 0,25 CU. Les actions de l’interface,
+les envois admissibles, l’historique à rattraper et les requêtes des agents ou
+des liens de suivi s’ajoutent à cette estimation.
+
+### Cycle de vie des branches
+
+Les huit branches de tests redondantes ont été supprimées. Sur
+`validate-crm-sequence-drafts-20261029`, l’audit a relevé 4 442 copies IMAP
+introuvables dans `main` par clé de ligne, identifiant du message,
+identifiant Gmail ou empreinte du contenu. Les autres branches contenaient
+des sous-ensembles de cette copie ou des messages des scénarios de test.
+Cette branche est conservée comme archive. Pour les prochaines validations,
+réutiliser une branche dédiée ou définir `neon branches create --expires-at`,
+puis retirer les branches jetables après vérification.
+
+Les futurs diagnostics peuvent réutiliser les fenêtres communes de travail.
+Lire uniquement les rapports arrivés à échéance, borner chaque lot, conserver
+le prochain contrôle connu et respecter les délais du fournisseur. Quand
+aucun travail n’est dû, appliquer le même repos que les autres workers.

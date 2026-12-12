@@ -48,6 +48,8 @@ Application privée de prospection B2B : React/Vite sur Netlify, fonctions Netli
 - Une réponse pertinente ou un envoi manuel Gmail annule les travaux restants.
 - Un résultat SMTP ambigu devient `uncertain` et n'est jamais reloué automatiquement.
 - Les workers sont courts, incrémentaux et reprenables ; aucun processus IMAP permanent.
+- Aligner les contrôles à vide sur les fenêtres communes de trente minutes. Les échéances connues, le rattrapage et les opérations utilisateur conservent leur cadence utile. Les nouveaux diagnostics doivent créer ou relire uniquement des travaux dus, avec un budget de polling borné et un délai communiqué par le fournisseur lorsque disponible.
+- Réutiliser une branche de validation disponible ou donner une date d’expiration aux branches jetables. Après recette, vérifier le résultat et retirer la branche temporaire. Vérifier le parent et le contenu avant de supprimer une ancienne branche.
 - Les brouillons sont créés dans le Gmail principal avec l'identité de la conversation ; en l'absence de compte principal, le backend utilise le compte expéditeur. L'association au fil et la sélection réelle de l'alias doivent rester non vérifiées tant qu'une recette Gmail n'a pas eu lieu.
 
 ## État de sécurité initial

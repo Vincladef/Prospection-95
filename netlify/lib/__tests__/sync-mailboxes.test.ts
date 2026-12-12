@@ -3,7 +3,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ sqlOne: vi.fn(), sqlQuery: vi.fn(), fetchMailboxDelta: vi.fn() }));
 vi.mock("../db.mts", () => ({ sqlOne:mocks.sqlOne,sqlQuery:mocks.sqlQuery }));
 vi.mock("../imap.mts", () => ({ fetchMailboxDelta:mocks.fetchMailboxDelta, classifyOperationalMessage:()=>"human_or_unknown" }));
-vi.mock("../worker-idle.mts", () => ({
+vi.mock("../worker-idle.mts", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../worker-idle.mts")>(),
  workerGovernor: { shouldRun: async () => true, isInteractive: async () => false,
    rest: async () => {}, keepActive: async () => {}, quotaFailure: async () => {} },
 }));

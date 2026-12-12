@@ -64,11 +64,22 @@ async function finishCertainFailure(job: LeasedMessage, code: string, retryable:
 async function dispatchHint(): Promise<{ ready: boolean; at: string | null } | null> {
   return sqlOne<{ ready: boolean; at: string | null }>(`
     with work as (
-      select case when status in ('reserved','running')
-        then coalesce(lease_expires_at,clock_timestamp())
-        else coalesce(due_at,clock_timestamp()) end as at
-      from app.outbox_jobs
-      where status in ('requested','pending','scheduled','deferred','reserved','running')
+      -- A running lease must reach the existing reconciliation even if its
+      -- account was paused after SMTP started.
+      select coalesce(j.lease_expires_at,clock_timestamp()) as at
+      from app.outbox_jobs j where j.status = 'running'
+      union all
+      select case when j.status = 'reserved'
+        then greatest(j.lease_expires_at, j.due_at)
+        else j.due_at end as at
+      from app.outbox_jobs j
+      join app.gmail_accounts a on a.id = j.account_id
+      join app.settings s on s.singleton
+      where j.status in ('pending','scheduled','deferred','reserved')
+        and s.outbound_enabled and not s.emergency_stop
+        and a.status = 'active' and a.paused_at is null and a.deleted_at is null
+        and j.attempt_count - j.precommit_abort_count < j.max_attempts
+        and app.account_volume_limit(a.id) > 0
     )
     select coalesce(bool_or(at<=clock_timestamp()),false) as ready,
       min(at) filter(where at>clock_timestamp()) as at from work

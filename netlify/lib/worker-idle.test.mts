@@ -23,11 +23,11 @@ describe("worker sleep hints", () => {
     return { records, storage, governor: createWorkerGovernor(() => storage, () => time),
       advance: (ms: number) => { time += ms; } };
   }
-  it("runs a cold worker, then avoids SQL wakeups until a shared quarter-hour boundary", async () => {
+  it("runs a cold worker, then avoids SQL wakeups until a shared half-hour boundary", async () => {
     const f = fixture();
     expect(await f.governor.shouldRun("dispatch")).toBe(true);
     await f.governor.rest("dispatch");
-    for (let minute = 1; minute < 15; minute++) {
+    for (let minute = 1; minute < IDLE_CHECK_MS / 60_000; minute++) {
       f.advance(60_000);
       expect(await f.governor.shouldRun("dispatch")).toBe(false);
     }
@@ -90,7 +90,7 @@ describe("worker sleep hints", () => {
       }
       f.advance(60_000);
     }
-    expect(probes).toBe(16); // Four shared wakes/hour, four worker probes at each wake.
+    expect(probes).toBe(8); // Two shared wakes/hour, four worker probes at each wake.
   });
   it("probes an idle dispatcher but leaves active SMTP pacing alone", async () => {
     const f = fixture();
@@ -102,9 +102,9 @@ describe("worker sleep hints", () => {
     await f.governor.noteActivity();
     expect(await f.governor.shouldProbe("dispatch")).toBe(false);
   });
-  it("allows only one routine batch per quarter, including concurrent starts and renewals", async () => {
+  it("allows only one routine batch per idle window, including concurrent starts and renewals", async () => {
     const f = fixture();
-    for (let quarter = 0; quarter < 2; quarter++) {
+    for (let window = 0; window < 2; window++) {
       const results = await Promise.all([
         f.governor.claimRoutineWindow("unified"), f.governor.claimRoutineWindow("unified"),
       ]);

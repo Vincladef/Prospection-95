@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { IDLE_CHECK_INTERVAL } from "../netlify/lib/worker-idle.mts";
 
 // This database is a disposable CI service, never a Neon URL or a production login.
 function sql(input) {
@@ -16,7 +17,8 @@ const match = source.match(/return sqlOne<ClaimedMailbox>\(\x60([\s\S]*?)\x60, \
 assert.ok(match, "Must exercise the current claimMailbox SQL");
 const claim = (interactive, visited = []) => {
   const array = visited.map(value => "'" + value.replaceAll("'", "''") + "'").join(",");
-  const query = match[1].replaceAll("clock_timestamp()", "app.fixture_clock()")
+  const query = match[1].replace("${IDLE_CHECK_INTERVAL}", IDLE_CHECK_INTERVAL)
+    .replaceAll("clock_timestamp()", "app.fixture_clock()")
     .replaceAll("$1", interactive ? "true" : "false").replaceAll("$2", "ARRAY[" + array + "]::text[]");
   return sql(query + ";");
 };
@@ -28,7 +30,8 @@ sql(`
     as $$ select '2026-11-19T08:10:00Z'::timestamptz $$;
   create table app.gmail_accounts (
     id uuid primary key, email text, credential_id uuid, role text, status text,
-    deleted_at timestamptz, last_sync_at timestamptz, created_at timestamptz default app.fixture_clock()
+    deleted_at timestamptz, paused_at timestamptz, daily_limit integer not null default 10,
+    last_sync_at timestamptz, created_at timestamptz default app.fixture_clock()
   );
   create table app.email_messages (sender_account_id uuid, smtp_accepted_at timestamptz, technical_confirmation boolean);
   create table app.imap_cursors (
@@ -57,7 +60,7 @@ sql(`
     from app.gmail_accounts a cross join
       (values('INBOX'),('__SENT__'),('__LIVE_ALL__'),('__LIVE_SENT__'),('__UNIFIED_ALL__')) box(name);
 `);
-assert.deepEqual(claim(false), [], "A caught-up cursor from this quarter must stay idle");
+assert.deepEqual(claim(false), [], "A caught-up cursor from this idle window must stay idle");
 assert.equal(claim(true).length, 1, "Interactive use retains the two-minute refresh eligibility");
 
 sql(`
@@ -67,7 +70,7 @@ sql(`
 `);
 rows = claim(false);
 assert.equal(rows.length, 1);
-assert.ok(rows[0].startsWith(b + ","), "An incomplete cursor must continue within the same quarter");
+assert.ok(rows[0].startsWith(b + ","), "An incomplete cursor must continue within the same window");
 assert.deepEqual(claim(false), [], "A just-claimed cursor retains its cooldown");
 console.log("PostgreSQL 17 mailbox claims: multiple accounts, idle suppression, interactive refresh, history catch-up and cooldown passed");
 
@@ -75,20 +78,41 @@ const dispatchSource = readFileSync("netlify/functions/dispatch-outbox.mts", "ut
 const dispatchMatch = dispatchSource.match(/async function dispatchHint[\s\S]*?sqlOne<[^>]+>\(\x60([\s\S]*?)\x60\)/);
 assert.ok(dispatchMatch, "Must exercise the current dispatch hint SQL");
 const hint = () => sql(dispatchMatch[1].replaceAll("clock_timestamp()", "app.fixture_clock()") + ";")[0].split(",");
-sql("create table app.outbox_jobs(status text, due_at timestamptz, lease_expires_at timestamptz);");
+sql(`
+  create table app.outbox_jobs(
+    status text, due_at timestamptz, lease_expires_at timestamptz,
+    account_id uuid default '${a}', attempt_count integer default 0,
+    max_attempts integer default 3, precommit_abort_count integer default 0
+  );
+  create table app.settings(singleton boolean, outbound_enabled boolean, emergency_stop boolean);
+  insert into app.settings values (true,true,false);
+  create function app.account_volume_limit(uuid) returns integer language sql stable
+    as $$ select daily_limit from app.gmail_accounts where id=$1 $$;
+`);
 assert.deepEqual(hint(), ["f", ""]);
-sql("insert into app.outbox_jobs values ('scheduled','2026-11-19T08:12:00Z',null);");
+sql("insert into app.outbox_jobs (status,due_at,lease_expires_at) values ('scheduled','2026-11-19T08:12:00Z',null);");
 assert.equal(hint()[0], "f");
 assert.equal(new Date(hint()[1]).toISOString(), "2026-11-19T08:12:00.000Z");
-sql("insert into app.outbox_jobs values ('running','2026-11-19T08:00:00Z','2026-11-19T08:15:00Z');");
+sql("insert into app.outbox_jobs (status,due_at,lease_expires_at) values ('running','2026-11-19T08:00:00Z','2026-11-19T08:15:00Z');");
 assert.equal(hint()[0], "f", "A current SMTP lease is not a retry opportunity");
 sql("update app.outbox_jobs set lease_expires_at='2026-11-19T08:09:00Z' where status='running';");
 assert.equal(hint()[0], "t", "Expired leases must reach the existing guarded recovery");
 sql("update app.outbox_jobs set status='uncertain' where status='running';");
 assert.equal(hint()[0], "f", "An uncertain SMTP result is never made retryable by this hint");
-sql("insert into app.outbox_jobs values ('pending','2026-11-19T08:05:00Z',null);");
+sql("insert into app.outbox_jobs (status,due_at,lease_expires_at) values ('pending','2026-11-19T08:05:00Z',null);");
 assert.equal(hint()[0], "t");
-console.log("PostgreSQL 17 dispatch hints: empty queue, future due date, current/expired leases and uncertain results passed");
+sql(`update app.gmail_accounts set daily_limit=0 where id='${a}';`);
+assert.deepEqual(hint(), ["f", ""], "An effective volume of zero must not keep the SMTP worker active");
+sql("update app.outbox_jobs set status='running',lease_expires_at=app.fixture_clock()-interval '1 minute' where status='pending';");
+assert.equal(hint()[0], "t", "An expired running job still needs reconciliation at a zero limit");
+sql(`update app.gmail_accounts set daily_limit=10,paused_at=app.fixture_clock() where id='${a}';
+  update app.outbox_jobs set status='pending' where status='running';`);
+assert.deepEqual(hint(), ["f", ""], "Paused accounts must not advertise due sends");
+sql(`update app.gmail_accounts set paused_at=null where id='${a}'; update app.settings set emergency_stop=true;`);
+assert.deepEqual(hint(), ["f", ""], "Emergency stop suppresses send attempts");
+sql("update app.settings set emergency_stop=false; update app.outbox_jobs set attempt_count=max_attempts where status='pending';");
+assert.equal(hint()[0], "f", "Exhausted jobs must not advertise due sends");
+console.log("PostgreSQL 17 dispatch hints: due dates, lease recovery, pauses, exhausted jobs and zero budget passed");
 
 const unifiedSource = readFileSync("netlify/lib/unified-mailbox-sync.mts", "utf8");
 const unifiedMatch = unifiedSource.match(/export async function refreshMailboxThread[\s\S]*?sqlOne<[^>]+>\(\x60([\s\S]*?)\x60,\[interactive,allowRoutine\]\)/);
@@ -106,7 +130,7 @@ sql(`
   alter table app.email_messages add column id uuid, add column conversation_id uuid, add column mailbox_thread_id uuid,
     add column direction text, add column kind text, add column source text;
   alter table app.outbox_jobs add column message_id uuid, add column conversation_id uuid,
-    add column account_id uuid, add column job_kind text;
+    add column job_kind text;
   create table app.mailbox_threads (
     id uuid primary key, conversation_id uuid, account_id uuid, history_complete boolean not null,
     refresh_requested_at timestamptz, refresh_attempt_at timestamptz, last_synced_at timestamptz,
@@ -123,7 +147,7 @@ sql(`
     select id, id, account_id, 'prospection', 'completed' from app.mailbox_threads;
 `);
 assert.deepEqual(claimThread(false, false), [], "Other invocations cannot claim routine threads in the same window");
-assert.deepEqual(claimThread(false), [[b, "f"]], "Routine threads last synced in the quarter wait for the next window");
+assert.deepEqual(claimThread(false), [[b, "f"]], "Routine threads last synced in the hour wait for the next window");
 assert.deepEqual(claimThread(false), [], "The current claim is still leased");
 assert.deepEqual(claimThread(true), [[a, "f"]], "Interactive use retains the five-minute refresh eligibility");
 

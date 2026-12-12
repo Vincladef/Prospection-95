@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Context } from "@netlify/functions";
 
-vi.mock("../worker-idle.mts", () => ({
+vi.mock("../worker-idle.mts", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../worker-idle.mts")>(),
   workerGovernor: { shouldRun: vi.fn(), shouldProbe: vi.fn(), claimRoutineWindow: vi.fn(), rest: vi.fn(), keepActive: vi.fn(), quotaFailure: vi.fn(), isInteractive: vi.fn(), noteActivity: vi.fn() },
 }));
 vi.mock("../db.mts", () => ({ sqlOne: vi.fn(), sqlQuery: vi.fn(), sqlTransaction: vi.fn(), pingDatabase: vi.fn() }));
@@ -130,6 +131,37 @@ describe("idle workers and bounded catch-up", () => {
     expect(workerGovernor.claimRoutineWindow).not.toHaveBeenCalled();
     expect(workerGovernor.keepActive).toHaveBeenCalledWith("unified");
   });
+  it("groups checks of existing drafts into one idle invocation", async () => {
+    const existing = (id: string) => ({
+      id, state: "created", conversation_id: id, lease_token: id,
+      sender_email: "sender@example.test", recipient: "recipient@example.test", source_references: [],
+    });
+    vi.mocked(sqlOne).mockResolvedValueOnce(existing("one")).mockResolvedValueOnce({ id: "one" })
+      .mockResolvedValueOnce(existing("two")).mockResolvedValueOnce({ id: "two" })
+      .mockResolvedValueOnce(null);
+    vi.mocked(createGmailDraft).mockResolvedValue({ mailbox: "Drafts", threadingVerified: false });
+    expect(await (await drafts(request(), context)).json()).toMatchObject({ ok: true, checked: 2 });
+    expect(createGmailDraft).toHaveBeenCalledTimes(2);
+    expect(createGmailDraft).toHaveBeenCalledWith(expect.objectContaining({ checkOnly: true }));
+    expect(recoverFalseSentDraft).toHaveBeenCalledOnce();
+    expect(workerGovernor.rest).toHaveBeenCalledWith("drafts");
+    expect(workerGovernor.keepActive).not.toHaveBeenCalled();
+  });
+
+  it("still processes a new draft when another worker owns the routine window", async () => {
+    vi.mocked(workerGovernor.claimRoutineWindow).mockResolvedValue(false);
+    vi.mocked(sqlOne).mockResolvedValueOnce({
+      id: "new", state: "requested", conversation_id: "new", lease_token: "new",
+      sender_email: "sender@example.test", recipient: "recipient@example.test", source_references: [],
+    }).mockResolvedValueOnce({ id: "new" });
+    vi.mocked(createGmailDraft).mockResolvedValue({ mailbox: "Drafts", threadingVerified: false });
+    expect(await (await drafts(request(), context)).json()).toMatchObject({ ok: true, draftId: "new" });
+    expect(sqlOne).toHaveBeenNthCalledWith(1, expect.any(String), [false, false]);
+    expect(createGmailDraft).toHaveBeenCalledWith(expect.objectContaining({ checkOnly: false }));
+    expect(recoverFalseSentDraft).not.toHaveBeenCalled();
+    expect(workerGovernor.keepActive).toHaveBeenCalledWith("drafts");
+  });
+
   it("does not let random SMTP pacing stagger an empty idle probe", async () => {
     vi.mocked(workerGovernor.shouldProbe).mockResolvedValue(true);
     vi.mocked(sqlOne).mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ ready: false, at: null });

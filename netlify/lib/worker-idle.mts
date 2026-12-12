@@ -1,6 +1,9 @@
 import { getDeployStore } from "@netlify/blobs";
 
-export const IDLE_CHECK_MS = 15 * 60_000;
+export const IDLE_CHECK_MINUTES = 30;
+export const IDLE_CHECK_MS = IDLE_CHECK_MINUTES * 60_000;
+export const IDLE_CHECK_INTERVAL = `${IDLE_CHECK_MINUTES} minutes`;
+const QUOTA_BACKOFF_MS = 15 * 60_000;
 const ACTIVE_MS = 3 * 60_000;
 export type IdleWorker = "dispatch" | "mailboxes" | "unified" | "drafts";
 type Hint = { kind: "quiet" | "active" | "quota"; until: number; at: number };
@@ -54,16 +57,17 @@ export function createWorkerGovernor(store: () => HintStore, now = Date.now) {
         return valid(value, ACTIVE_MS) && value.kind === "active" && value.until > now();
       } catch { warning(); return true; }
     },
-    async claimRoutineWindow(worker: IdleWorker): Promise<boolean> {
+    async claimRoutineWindow(worker: IdleWorker, windowMs = IDLE_CHECK_MS): Promise<boolean> {
       try {
         const blobs = store();
         const key = `${worker}-routine`;
         const previous = await blobs.getWithMetadata(key, { type: "json" });
         const at = now();
-        if (valid(previous?.data, IDLE_CHECK_MS) && previous.data.until > at) return false;
+        if (valid(previous?.data, windowMs) && previous.data.until > at) return false;
         if (previous && !previous.etag) return true;
         const options = previous?.etag ? { onlyIfMatch: previous.etag } : { onlyIfNew: true as const };
-        const result = await blobs.setJSON(key, { kind: "active", at, until: nextBoundary(at) }, options);
+        const until = (Math.floor(at / windowMs) + 1) * windowMs;
+        const result = await blobs.setJSON(key, { kind: "active", at, until }, options);
         return result.modified;
       } catch { warning(); return true; }
     },
@@ -79,7 +83,7 @@ export function createWorkerGovernor(store: () => HintStore, now = Date.now) {
     async quotaFailure(worker: IdleWorker, error: unknown) {
       const detail = error as { code?: unknown; message?: unknown };
       if (detail?.code === "53000" || /your (?:account|project|account or project) has exceeded the quota/i.test(String(detail?.message ?? ""))) {
-        await write(worker, "quota", now() + IDLE_CHECK_MS);
+        await write(worker, "quota", now() + QUOTA_BACKOFF_MS);
       }
     },
   };

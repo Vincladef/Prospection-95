@@ -109,7 +109,7 @@ export async function refreshMailboxThread(
    and (t.sync_lease_expires_at is null or t.sync_lease_expires_at<clock_timestamp())
    and (work.priority or ($2::boolean and (t.last_synced_at is null or t.last_synced_at <
     case when $1::boolean then clock_timestamp()-interval '5 minutes'
-    else date_bin(interval '15 minutes',clock_timestamp(),'2000-01-01'::timestamptz) end)))
+    else date_trunc('hour',clock_timestamp(),'UTC') end)))
    and not exists(select 1 from app.mailbox_sync_jobs j where j.thread_id=t.id and j.status in ('pending','running'))
   order by work.priority desc,(t.refresh_requested_at>coalesce(t.refresh_attempt_at,'epoch')) desc nulls last,
    t.last_synced_at nulls first,t.last_message_at desc,t.id

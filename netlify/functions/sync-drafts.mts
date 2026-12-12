@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { workerGovernor } from "../lib/worker-idle.mts";
+import { IDLE_CHECK_INTERVAL, workerGovernor } from "../lib/worker-idle.mts";
 import type { Config, Context } from "@netlify/functions";
 import { sqlOne, sqlQuery } from "../lib/db.mts";
 import { createGmailDraft } from "../lib/gmail.mts";
@@ -24,14 +24,12 @@ interface DraftRequest {
   source_references: string[];
 }
 
-export default async function syncDrafts(_request: Request, _context: Context): Promise<Response> {
-  const worker = `netlify-drafts-${randomUUID()}`;
-  if (!await workerGovernor.shouldRun("drafts")) return workerResult(worker, { ok: true, skipped: "idle" });
+async function syncOneDraft(worker: string, interactive: boolean, includeCreated: boolean): Promise<{
+  response: Response;
+  kind: "empty" | "requested" | "created" | "failed";
+}> {
   let draft: DraftRequest | null = null;
   try {
-    await recoverFalseSentDraft().catch(() => {
-      console.error("gmail_draft_evidence_recovery_failed", { worker });
-    });
     draft = await sqlOne<DraftRequest>(`
       with candidate as (
         select r.id, primary_account.id as gmail_account_id
@@ -43,11 +41,15 @@ export default async function syncDrafts(_request: Request, _context: Context): 
             and (p.id=r.gmail_account_id or r.gmail_account_id is null and (p.role='primary' or p.id=alias_account.id))
           order by case when p.role='primary' then 0 else 1 end,p.created_at limit 1
         ) primary_account on true
-        where r.state in ('requested','failed','created') and app.reply_source_is_current(r.source_message_id)
+        where (r.state in ('requested','failed') or ($2::boolean and r.state='created'))
+          and app.reply_source_is_current(r.source_message_id)
           and alias_account.status='active' and alias_account.paused_at is null and alias_account.deleted_at is null
           and (r.lease_expires_at is null or r.lease_expires_at<clock_timestamp())
-          and (r.last_checked_at is null or r.last_checked_at<clock_timestamp()-
-            make_interval(mins=>case when r.state='created' then 15 else least(60,5*power(2,least(r.attempt_count,4))::integer) end))
+          and (r.last_checked_at is null or r.last_checked_at<case
+            when r.state<>'created' then clock_timestamp()-make_interval(mins=>least(60,5*power(2,least(r.attempt_count,4))::integer))
+            when $1::boolean then clock_timestamp()-interval '15 minutes'
+            else date_bin(interval '${IDLE_CHECK_INTERVAL}',clock_timestamp(),'2000-01-01'::timestamptz)
+          end)
         order by case when r.state='created' then 1 else 0 end,r.last_checked_at nulls first,r.created_at for update of r skip locked limit 1
       ), claimed as (
         update app.reply_draft_requests r set last_checked_at=clock_timestamp(),
@@ -64,12 +66,9 @@ export default async function syncDrafts(_request: Request, _context: Context): 
       from claimed join app.gmail_accounts alias_account on alias_account.id=claimed.sender_account_id
       join app.gmail_accounts primary_account on primary_account.id=claimed.gmail_account_id
       join app.email_messages source on source.id=claimed.source_message_id
-    `);
-    if (!draft) {
-      await workerGovernor.rest("drafts");
-      return workerResult(worker, { ok: true, claimed: 0 });
-    }
-    await workerGovernor.keepActive("drafts");
+    `, [interactive, includeCreated]);
+    if (!draft) return { kind: "empty", response: workerResult(worker, { ok: true, claimed: 0 }) };
+    const kind = draft.state === "created" ? "created" : "requested";
     // Catch a newer inbound or a manual answer before creating an obsolete draft.
     await refreshConversation(draft.conversation_id);
     const current = await sqlOne<{ id: string; source_thread_id: string | null }>(`select d.id::text,src.gmail_thread_id as source_thread_id
@@ -79,7 +78,7 @@ export default async function syncDrafts(_request: Request, _context: Context): 
     if (!current) {
       await sqlQuery(`update app.reply_draft_requests set state=case when state in ('requested','failed','created') then 'stale' else state end,
         lease_token=null,lease_expires_at=null where id=$1::uuid and lease_token=$2::uuid`, [draft.id,draft.lease_token]);
-      return workerResult(worker,{ok:true,draftId:draft.id,state:"stale"});
+      return { kind, response: workerResult(worker, { ok: true, draftId: draft.id, state: "stale" }) };
     }
     const references = [...draft.source_references];
     if (draft.source_message_id_header && !references.includes(draft.source_message_id_header)) references.push(draft.source_message_id_header);
@@ -103,8 +102,8 @@ export default async function syncDrafts(_request: Request, _context: Context): 
     [worker,randomUUID(),draft.id,result.mailbox,!!result.alreadySent,!!result.threadingVerified,!!result.missing,result.uid??null]).catch(() => {
       console.error("gmail_draft_audit_failed", { worker, draftId: draft?.id });
     });
-    return workerResult(worker, { ok: true, draftId: draft.id, threadingVerified: !!result.threadingVerified,
-      alreadySent: !!result.alreadySent, missing: !!result.missing });
+    return { kind, response: workerResult(worker, { ok: true, draftId: draft.id, threadingVerified: !!result.threadingVerified,
+      alreadySent: !!result.alreadySent, missing: !!result.missing }) };
   } catch (error) {
     await workerGovernor.quotaFailure("drafts", error);
     if (draft) {
@@ -117,8 +116,36 @@ export default async function syncDrafts(_request: Request, _context: Context): 
         where id=$1::uuid and lease_token=$2::uuid and state in ('requested','failed','created')`,
       [draft.id,draft.lease_token,code]).catch(() => undefined);
     }
-    return workerFailure(worker, error);
+    return { kind: "failed", response: workerFailure(worker, error) };
   }
+}
+
+export default async function syncDrafts(_request: Request, _context: Context): Promise<Response> {
+  const worker = `netlify-drafts-${randomUUID()}`;
+  if (!await workerGovernor.shouldRun("drafts")) return workerResult(worker, { ok: true, skipped: "idle" });
+  const started = Date.now();
+  const interactive = await workerGovernor.isInteractive();
+  const routineWindow = await workerGovernor.claimRoutineWindow("drafts");
+  if (routineWindow) {
+    await recoverFalseSentDraft().catch(() => {
+      console.error("gmail_draft_evidence_recovery_failed", { worker });
+    });
+  }
+  // Existing drafts can be checked together in the shared wake window. The
+  // lease and SQL ordering still prioritize new requests and retryable work.
+  let checked = 0;
+  let outcome = await syncOneDraft(worker, interactive, interactive || routineWindow);
+  while (outcome.kind === "created" && !interactive && checked < 5 && Date.now() - started < 60_000) {
+    checked++;
+    outcome = await syncOneDraft(worker, interactive, checked < 5);
+  }
+  if (outcome.kind === "requested" || outcome.kind === "created" && interactive) {
+    await workerGovernor.keepActive("drafts");
+  } else if (outcome.kind === "empty") {
+    await workerGovernor.rest("drafts");
+    if (checked) return workerResult(worker, { ok: true, checked });
+  }
+  return outcome.response;
 }
 
 export const config: Config = { schedule: "* * * * *", background: true };

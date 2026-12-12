@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { workerGovernor } from "../lib/worker-idle.mts";
+import { IDLE_CHECK_INTERVAL, workerGovernor } from "../lib/worker-idle.mts";
 import type { Config, Context } from "@netlify/functions";
 import { sqlOne, sqlQuery } from "../lib/db.mts";
 import { fetchMailboxDelta } from "../lib/imap.mts";
@@ -38,7 +38,7 @@ async function claimMailbox(interactive: boolean, visited: string[]): Promise<Cl
         and not ((a.id::text || ':' || box.mailbox_name) = any($2::text[]))
         and (c.last_success_at is null or c.caught_up_at is null or c.last_success_at <
           case when $1::boolean then clock_timestamp() - interval '2 minutes'
-            else date_bin(interval '15 minutes', clock_timestamp(), '2000-01-01'::timestamptz) end)
+            else date_bin(interval '${IDLE_CHECK_INTERVAL}', clock_timestamp(), '2000-01-01'::timestamptz) end)
       order by (box.mailbox_name='INBOX') desc, c.last_success_at nulls first, a.last_sync_at nulls first, a.created_at
       for update of a skip locked limit 1
     ), claimed as (
@@ -127,7 +127,7 @@ export default async function syncMailboxes(_request: Request, _context: Context
     });
     // Retention is housekeeping, so one shared daily slot is sufficient.
     const utc = new Date();
-    if (utc.getUTCHours() === 0 && utc.getUTCMinutes() < 15) {
+    if (utc.getUTCHours() === 0 && await workerGovernor.claimRoutineWindow("mailboxes", 24 * 60 * 60_000)) {
       await sqlQuery(`delete from app.interaction_buckets where ctid in (
         select ctid from app.interaction_buckets where bucket_hour<clock_timestamp()-interval '90 days' limit 1000)`);
       await sqlQuery(`delete from app.reading_sessions where id in (

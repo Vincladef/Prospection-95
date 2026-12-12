@@ -4,13 +4,15 @@ import { processMailboxJob, refreshMailboxThread } from "../lib/unified-mailbox-
 import { workerFailure, workerResult } from "../lib/worker-response.mts";
 import { workerGovernor } from "../lib/worker-idle.mts";
 
+const routineThreadWindowMs = 60 * 60_000;
+
 export default async function syncUnifiedMailbox(_request: Request, _context: Context): Promise<Response> {
   const worker = `netlify-unified-mail-${randomUUID()}`;
   if (!await workerGovernor.shouldRun("unified")) return workerResult(worker, { ok: true, skipped: "idle" });
   const started = Date.now();
   try {
     const interactive = await workerGovernor.isInteractive();
-    const routineWindow = interactive || await workerGovernor.claimRoutineWindow("unified");
+    const routineWindow = interactive || await workerGovernor.claimRoutineWindow("unified", routineThreadWindowMs);
     const jobLimit = interactive ? 3 : 45;
     const threadLimit = interactive ? 1 : 15;
     let operations = 0;

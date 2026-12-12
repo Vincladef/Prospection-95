@@ -15,7 +15,7 @@ it("creates one reply draft only after Gmail and source revalidation",async()=>{
   mocks.sqlOne.mockResolvedValueOnce(draft).mockResolvedValueOnce({id:"draft"});
   mocks.create.mockResolvedValue({uid:42,mailbox:"[Gmail]/Brouillons"});
   expect(await(await run()).json()).toMatchObject({ok:true,draftId:"draft"});
-  expect(mocks.sqlOne.mock.calls[0][0]).toContain("r.state in ('requested','failed','created')");
+  expect(mocks.sqlOne.mock.calls[0][0]).toContain("r.state in ('requested','failed') or ($2::boolean and r.state='created')");
   expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({messageId:"<draft-draft@mail.prospection95.local>",references:["<source@test>"]}));
   expect(mocks.sqlQuery.mock.calls[0][1]).toContain("imap:[Gmail]/Brouillons:42");
 });
