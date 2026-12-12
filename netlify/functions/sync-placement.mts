@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import type { Config, Context } from "@netlify/functions";
 import { isProductionOutboundEnabled } from "../lib/auth.mts";
 import { sqlOne, sqlTransaction } from "../lib/db.mts";
@@ -24,7 +25,7 @@ interface Task {
 const worker = "sync-placement";
 const minute = 60_000;
 
-async function startTest(task: Task) {
+async function startTest(task: Task): Promise<number | undefined> {
   let reservation;
   try {
     reservation = await placementProviders[task.service].reserve(task.email, task.public_results_accepted);
@@ -103,11 +104,21 @@ async function startTest(task: Task) {
     return seed && (useProviderAsKey ? seed.provider : placementSeedKey(seed.address));
   };
   const keys = (rows: string[]) => rows.map(normalizedKey).filter(Boolean);
-  await sqlOne("select app.finish_placement_smtp($1,$2,$3,$4,$5,$6)", [
-    task.id, task.lease_token, result.state, result.state === "accepted" ? null : result.code,
-    result.state === "accepted" ? keys(result.accepted) : [],
-    result.state === "accepted" ? keys(result.rejected) : [],
+  const firstRead = Math.max(Date.now() + minute, reservation.firstReadAfter);
+  const completed = await sqlTransaction([
+    {
+      text: "select app.finish_placement_smtp($1,$2,$3,$4,$5,$6) as saved",
+      params: [task.id, task.lease_token, result.state, result.state === "accepted" ? null : result.code,
+        result.state === "accepted" ? keys(result.accepted) : [],
+        result.state === "accepted" ? keys(result.rejected) : []],
+    },
+    ...(result.state === "accepted" ? [{
+      text: `update app.placement_checks set next_action_at=$2
+        where id=$1 and status='observing' and smtp_state='accepted' and lease_token is null`,
+      params: [task.id, new Date(firstRead).toISOString()],
+    }] : []),
   ]);
+  if (result.state === "accepted" && completed[0]?.[0]?.saved === true) return firstRead;
 }
 
 async function saveReport(task: Task, status: string | null, terminal: boolean, next: number, rows: object[], error: string | null) {
@@ -149,13 +160,26 @@ export default async function syncPlacement(_request: Request, _context: Context
   try {
     // The aligned cron handles a bounded batch and performs no upstream work
     // when the database has no due tests. A partial report resumes next slot.
-    while (processed < 3 && Date.now() - started < 90_000) {
+    let firstRead: number | undefined;
+    let waited = false;
+    while (processed < 3 && Date.now() - started < 150_000) {
       const task = await sqlOne<Task>("select * from app.claim_placement_check($1,$2)", [
         Object.keys(placementProviders), isProductionOutboundEnabled(),
       ]);
-      if (!task) break;
-      if (task.status === "allocating") await startTest(task);
-      else await readTest(task);
+      if (!task) {
+        if (waited || !firstRead || firstRead - started > 120_000) break;
+        // A newly accepted test can have results within this compute wake.
+        // Perform one follow-up only, after the provider's announced delay.
+        waited = true;
+        await delay(Math.max(0, firstRead - Date.now()));
+        continue;
+      }
+      if (task.status === "allocating") {
+        const at = await startTest(task);
+        if (at && (!firstRead || at < firstRead)) firstRead = at;
+      } else {
+        await readTest(task);
+      }
       processed++;
     }
     if (processed) console.info("placement_jobs_processed", { processed });

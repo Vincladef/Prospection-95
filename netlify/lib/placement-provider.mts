@@ -21,6 +21,7 @@ interface Reservation {
   marker: string | null;
   sendDeadline: string;
   expiresAt: string;
+  firstReadAfter: number;
   seeds: PlacementSeed[];
 }
 
@@ -166,6 +167,8 @@ export function emailSpamTester(fetcher = fetch): PlacementProvider & { availabi
         marker: result.marker,
         sendDeadline: result.deadline,
         expiresAt: result.expires_at,
+        firstReadAfter: Math.max(Date.now() + (result.poll_after_seconds ?? 60) * 1000,
+          result.next_poll_at ? Date.parse(result.next_poll_at) : 0),
         seeds,
       };
     },
@@ -224,7 +227,8 @@ export function inboxCheck(fetcher = fetch): PlacementProvider {
         const provider = inboxCheckProviders[seed.provider.toLowerCase()];
         return provider ? [{ address: seed.email, provider, mailboxType: null }] : [];
       });
-      return { token: result.token, marker: null, sendDeadline: result.expires_at, expiresAt: result.expires_at, seeds };
+      return { token: result.token, marker: null, sendDeadline: result.expires_at, expiresAt: result.expires_at,
+        firstReadAfter: Date.now() + 60_000, seeds };
     },
     async report(token) {
       const result = decode(icReport, await request("/api/tests/" + encodeURIComponent(token)), "placement_invalid_report");

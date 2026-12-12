@@ -822,7 +822,8 @@ renseignent séparément.
 
 Le worker `sync-placement` partage les créneaux Neon de trente minutes.
 Il traite jusqu’à trois travaux dus et relit les rapports avec leur référence
-stockée en privé. Une allocation ambiguë ou un SMTP ambigu ne déclenche
+stockée en privé. Après un SMTP accepté, une première lecture peut avoir
+lieu dans le même réveil si le délai du fournisseur le permet. Une allocation ambiguë ou un SMTP ambigu ne déclenche
 aucun renvoi automatique. Les délais de l’API et le plafond journalier de
 placement sont suivis par service. Le cap local du test est de 40 boîtes.
 Les commandes d’envoi commercial et les autorisations globales gardent leur
