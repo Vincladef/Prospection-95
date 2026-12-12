@@ -5,7 +5,7 @@ vi.mock("../db.mts", () => ({ sqlOne:mocks.sqlOne,sqlQuery:mocks.sqlQuery }));
 vi.mock("../imap.mts", () => ({ fetchMailboxDelta:mocks.fetchMailboxDelta, classifyOperationalMessage:()=>"human_or_unknown" }));
 vi.mock("../worker-idle.mts", async (importOriginal) => ({
   ...await importOriginal<typeof import("../worker-idle.mts")>(),
- workerGovernor: { shouldRun: async () => true, isInteractive: async () => false,
+ workerGovernor: { shouldRun: async () => true, isInteractive: async () => false, claimRoutineWindow: async () => false,
    rest: async () => {}, keepActive: async () => {}, quotaFailure: async () => {} },
 }));
 const unseen = <T extends {account_id: string; mailbox_name: string}>(claimed: T, params?: unknown[]) =>
