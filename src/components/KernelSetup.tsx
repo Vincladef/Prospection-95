@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { kernelPrompt, kernelStates, parisDay } from "../lib/truly-kernel";
+import { kernelProfileName, kernelPrompt, kernelStates, parisDay } from "../lib/truly-kernel";
 import type { GmailAccount } from "../types";
 import type { DeliveryDraft } from "./DeliverySetup";
 
@@ -30,7 +30,9 @@ export function KernelSetup({
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const [message, setMessage] = useState("");
-  const existing = account?.kernelProfile && account.kernelProfile === value.profile ? account.kernelProfile : null;
+  const sameEmail = account?.email.trim().toLowerCase() === email.trim().toLowerCase();
+  const existing = sameEmail ? account?.kernelProfile ?? null : null;
+  const name = kernelProfileName(email);
   const prompt = kernelPrompt(email, existing);
   const api = !!value.key || (!!account?.trulyLinked && !value.removeKey);
   async function copy() {
@@ -52,7 +54,7 @@ export function KernelSetup({
       <p>
         {existing
           ? "Rouvre ce profil pour renouveler la session si nécessaire."
-          : "Copie le prompt dans ChatGPT. Le lien Kernel ouvrira la page de connexion TrulyInbox. Connecte-toi, confirme dans le chat puis colle ici l’identifiant du profil."}
+          : "Copie le prompt dans ChatGPT, connecte-toi à TrulyInbox et confirme dans le chat. Le nom du profil est déterminé automatiquement par ton adresse."}
       </p>
       <div className="kernel-actions">
         <button type="button" className="win-button" onClick={() => void copy()} disabled={!email.trim()}>
@@ -67,22 +69,7 @@ export function KernelSetup({
         <summary>Voir le prompt pour {email}</summary>
         <textarea aria-label="Prompt Kernel-TrulyInbox" readOnly rows={7} value={prompt} ref={field} />
       </details>
-      <label className="v15-field">
-        <span>Identifiant du profil Kernel</span>
-        <input
-          autoComplete="off"
-          spellCheck={false}
-          value={value.profile}
-          placeholder="ID du profil uniquement"
-          onChange={(event) => {
-            setMessage("");
-            patch({ profile: event.target.value.trim(), confirmed: false, until: "", reconnected: false });
-          }}
-        />
-      </label>
-      <small>
-        Garde le lien de session privé. Efface l’identifiant pour dissocier le profil sans supprimer l’historique.
-      </small>
+      <small>Profil Kernel : <strong>{existing || name}</strong>. Aucun identifiant à recopier.</small>
       {existing ? (
         <>
           <strong>{kernelLabel(account!)}</strong>
@@ -106,7 +93,7 @@ export function KernelSetup({
         </a>{" "}
         réservent l’accès automatisé à l’API. Par défaut, saisis les relevés dans Tests &amp; réception.
       </small>
-      {value.profile && !api ? (
+      {email.trim() && !api ? (
         <details open={value.confirmed}>
           <summary>Lecture hebdomadaire sur dérogation</summary>
           <label className="v15-check">

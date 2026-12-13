@@ -57,8 +57,8 @@ export function deliveryError(draft: DeliveryDraft, account: GmailAccount | null
     (!/^[1-9]\d{0,14}$/.test(draft.workspace) || !/^ti_(?:ws|pk)_[!-~]{2,506}$/.test(draft.key))
   )
     return "Renseigne l’identifiant numérique de l’espace et la clé API, ou laisse les deux champs vides.";
-  if(draft.mode==="trulyinbox" && draft.profile){
-    if(!profilePattern.test(draft.profile))return "Colle uniquement l’identifiant du profil Kernel. Les liens et les clés sont refusés.";
+  if(draft.mode==="trulyinbox"){
+    if(draft.profile && !profilePattern.test(draft.profile))return "Le profil Kernel associé est invalide.";
     if(draft.confirmed && !draft.key && (!account?.trulyLinked||draft.removeKey) && draft.until<parisDay())
       return "Indique la date de fin de l’autorisation TrulyInbox.";
   }

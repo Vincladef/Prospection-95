@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { kernelSchema, kernelSettings } from "../kernel-settings.mts";
-import { kernelPrompt } from "../../../src/lib/truly-kernel";
+import { kernelProfileName, kernelPrompt } from "../../../src/lib/truly-kernel";
 
 const profile = "fixture_12_demo";
 const old = { kernel_profile_id: profile, kernel_until: "2099-12-31", kernel_binding: "old" };
@@ -13,6 +13,9 @@ describe("TrulyInbox manual profile", () => {
     expect(prompt).toContain("user@example.test");
     expect(prompt).toContain("Kernel-TrulyInbox");
     expect(prompt).toContain("manage_profiles create");
+    expect(prompt).toContain("user_at_example.test");
+    expect(kernelProfileName(" USER+tag@example.test ")).toBe("user_2b_tag_at_example.test");
+    expect(prompt).not.toContain("à coller dans Prospection 95");
     expect(prompt).toContain("create_live_view");
     expect(prompt).toContain("save_profile_changes=true");
     expect(prompt).toContain("Attends que je confirme");

@@ -224,11 +224,13 @@ it("copies the private prompt and associates one profile without authorizing bro
     expect(await screen.findByText(/Prompt copié/)).toBeInTheDocument();
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining(account.email));
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining("Kernel-TrulyInbox"));
-    fireEvent.change(screen.getByLabelText("Identifiant du profil Kernel"),{target:{value:"fixture-12345"}});
+    expect(screen.queryByLabelText("Identifiant du profil Kernel")).not.toBeInTheDocument();
+    const name=account.email.trim().toLowerCase().replace("@","_at_");
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining(name));
     fireEvent.click(screen.getByRole("button",{name:"Continuer →"}));
     fireEvent.click(screen.getByRole("button",{name:"Enregistrer les modifications"}));
     await waitFor(()=>expect(apiMocks.saveGmailAccount).toHaveBeenCalledWith(expect.objectContaining({
-      kernel:{profile:"fixture-12345",authorizedUntil:null,exceptionConfirmed:false,reconnected:false}
+      kernel:{profile:name,authorizedUntil:null,exceptionConfirmed:false,reconnected:false}
     }),account.id));
   } finally{
     if(original)Object.defineProperty(navigator,"clipboard",original);

@@ -6,6 +6,7 @@ import { PlacementPanel } from "./PlacementPanel";
 import { BlacklistTable } from "./BlacklistTable";
 import { DeliverySetup, deliveryError, initialDelivery, statusLabels, type DeliveryDraft } from "./DeliverySetup";
 import { kernelLabel } from "./KernelSetup";
+import { kernelProfileName, profilePattern } from "../lib/truly-kernel";
 import { modeLabels } from "../lib/delivery-mode";
 
 type SettingsTab = "instructions" | "accounts" | "deliverability" | "prospects";
@@ -183,10 +184,13 @@ function GmailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability
     try {
       const delivery=editorDraft.delivery;
       const mode=editorDraft.role==="test_inbox"?"off":delivery.mode;
-      const allowKernel=delivery.confirmed && !delivery.key && (!editing?.trulyLinked||delivery.removeKey);
+      const emailChanged=!!editing && editing.email.trim().toLowerCase()!==editorDraft.email.trim().toLowerCase();
+      const profile=emailChanged?null:(editing?.kernelProfile||kernelProfileName(editorDraft.email));
+      if(mode==="trulyinbox" && profile && !profilePattern.test(profile)) throw new Error("Nom de profil Kernel invalide pour cette adresse.");
+      const allowKernel=!!profile && delivery.confirmed && !delivery.key && (!editing?.trulyLinked||delivery.removeKey);
       await api.saveGmailAccount({
         ...(mode==="trulyinbox"?{kernel:{
-          profile:delivery.profile||null,authorizedUntil:allowKernel?delivery.until:null,
+          profile,authorizedUntil:allowKernel?delivery.until:null,
           exceptionConfirmed:allowKernel,reconnected:delivery.reconnected,
         }}:{}),
         deliveryMode: mode,
