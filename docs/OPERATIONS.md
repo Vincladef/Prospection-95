@@ -826,6 +826,9 @@ stockée en privé. Après un SMTP accepté, une première lecture peut avoir
 lieu dans le même réveil si le délai du fournisseur le permet. Une allocation ambiguë ou un SMTP ambigu ne déclenche
 aucun renvoi automatique. Les délais de l’API et le plafond journalier de
 placement sont suivis par service. Le cap local du test est de 40 boîtes.
+La planification Email Spam Tester vise un diagnostic technique par jour
+pour l’ensemble des comptes, week-end compris. Le worker applique les jours
+et plages d’envoi du compte aux diagnostics automatiques Inbox Check.
 Les commandes d’envoi commercial et les autorisations globales gardent leur
 rôle. Pour suspendre les nouveaux contrôles, mettre
 `PLACEMENT_DIAGNOSTICS_ENABLED=false` dans les Variables Functions de Netlify.

@@ -11,18 +11,23 @@ le propriétaire. Le backend utilise directement l’API officielle et envoie un
 message technique aux seules boîtes témoins allouées. Le propriétaire autorise
 explicitement le partage des métadonnées publiques pour Email Spam Tester.
 
-Commence un run `deliverability`, puis lis `agent_api.placement_checks` et
-`agent_api.placement_observations`. Demande un test lorsqu’il ajoute de
-l’information, par exemple après un changement, une divergence entre
-messageries ou une observation ancienne. Espace les diagnostics stables.
-Le délai de sécurité par adresse est de 24 heures après le début du test.
-La date souhaitée reste ajustable pour chaque nouvelle demande. La file
-respecte aussi les horaires du compte pour les tests planifiés par l’agent,
-les pauses, les quotas et l’arrêt d’urgence.
+Lis `agent_api.placement_checks` et `agent_api.placement_observations`.
+Programme un diagnostic technique Email Spam Tester par jour civil
+Europe/Paris pour l’ensemble des comptes, du lundi au dimanche, si les
+conditions le permettent. Vérifie les tests déjà commencés ou en file pour
+la journée. Fais tourner les comptes éligibles, en commençant par ceux sans
+mesure puis ceux dont la mesure est la plus ancienne. Ouvre un run
+`deliverability` si une demande doit être enregistrée.
+
+La file peut traiter les diagnostics Email Spam Tester en dehors des jours
+et plages de prospection. Les tests automatiques Inbox Check suivent les
+plages du compte. Les diagnostics respectent les pauses des comptes, les
+quotas, l’arrêt d’urgence et le délai de 24 heures par adresse après le
+début du dernier test.
 
 ```sql
 SELECT agent_api.request_placement_check(
-  $account_id, NULL, $desired_start, $stable_key, $run_id
+  $account_id, 'email_spam_tester', $desired_start, $stable_key, $run_id
 );
 SELECT * FROM agent_api.placement_summary(
   now() - interval '30 days', now()
