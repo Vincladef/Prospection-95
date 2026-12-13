@@ -403,4 +403,17 @@ export interface PlacementDashboard {
   services: PlacementService[];
   summary: PlacementSummary[];
   tests: PlacementCheck[];
+  cadence: PlacementCadence[];
+}
+
+export interface PlacementCadence {
+  account_id: string;
+  service: string;
+  owner_target: number | null;
+  target_per_week: number;
+  adjusted_until: string | null;
+  adjustment_reason: string | null;
+  due_on: string | null;
+  next_action_at: string | null;
+  state: string;
 }

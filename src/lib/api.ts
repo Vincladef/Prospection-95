@@ -133,6 +133,10 @@ export const api = {
     request<{ id: string }>("/placement", { method: "POST", body: JSON.stringify(input) }),
   setPlacementAutomation: (service: string, enabled: boolean, publicResultsAccepted: boolean) =>
     request(`/placement/${encodeURIComponent(service)}`, { method: "PATCH", body: JSON.stringify({ enabled, publicResultsAccepted }) }),
+  setPlacementTarget: (service: string, accountId: string, target: number | null) =>
+    request(`/placement/${encodeURIComponent(service)}/cadence/${encodeURIComponent(accountId)}`, {
+      method: "PATCH", body: JSON.stringify({ target }),
+    }),
   syncBobwork: () =>
     request<{ ok: true; records: number; resources: string[]; observedAt: string | null }>("/bobwork/sync", { method: "POST" }),
   uploadInstructionAttachment: (input: { file: File; scope: "global" | "campaign"; campaignId?: string | null; fieldKey: string }) => {

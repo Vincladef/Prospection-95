@@ -16,7 +16,7 @@ import { commitStagedImport, stageImport } from "../lib/import-store.mts";
 import { importPayloadSchema } from "../lib/importer.mts";
 import { readInstructionAttachment, removeInstructionAttachment, saveInstructionAttachment } from "../lib/instruction-attachments.mts";
 import { listMailbox,mailboxDetail,mailboxMutation } from "../lib/mailbox.mts";
-import { placementDashboard, requestPlacement, setPlacementAutomation } from "../lib/placement-api.mts";
+import { placementDashboard, requestPlacement, setPlacementAutomation, setPlacementTarget } from "../lib/placement-api.mts";
 import { campaignVariantDefaults, materializeVariant, resolveVariantGroups } from "../../src/lib/variant-configuration";
 import type { SequenceContent } from "../../src/types";
 
@@ -1125,6 +1125,10 @@ async function privateRoute(request: Request, parts: string[], identity: AdminId
   if (parts[0] === "placement" && parts.length === 2) {
     requireMethod(request, "PATCH");
     return setPlacementAutomation(request, parts[1], identity, requestId);
+  }
+  if (parts[0] === "placement" && parts[2] === "cadence" && parts.length === 4) {
+    requireMethod(request, "PATCH");
+    return setPlacementTarget(request, parts[1], routeUuid(parts[3]), identity, requestId);
   }
   if (parts[0] === "providers" && parts.length === 1) { requireMethod(request, "POST"); return saveProvider(request, null, identity, requestId); }
   if (parts[0] === "providers" && parts.length === 2) {

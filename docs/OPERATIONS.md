@@ -826,9 +826,16 @@ stockée en privé. Après un SMTP accepté, une première lecture peut avoir
 lieu dans le même réveil si le délai du fournisseur le permet. Une allocation ambiguë ou un SMTP ambigu ne déclenche
 aucun renvoi automatique. Les délais de l’API et le plafond journalier de
 placement sont suivis par service. Le cap local du test est de 40 boîtes.
-La planification Email Spam Tester vise un diagnostic technique par jour
-pour l’ensemble des comptes, week-end compris. Le worker applique les jours
-et plages d’envoi du compte aux diagnostics automatiques Inbox Check.
+Le worker planifie les échéances Email Spam Tester par compte à partir du
+créneau de 8 h Europe/Paris. La cible par défaut est de trois tests par
+semaine, week-end compris. Le réglage du compte et les ajustements motivés
+à durée limitée sont exposés dans **Tests & réception**. Le quota de vingt
+créations de placement par IP est calculé par journée UTC. Les tests
+ponctuels et récurrents utilisent la même capacité. Le worker applique les
+jours et plages d’envoi du compte aux diagnostics automatiques Inbox Check.
+Le prochain travail dû est mémorisé dans Netlify Blobs. Une demande de test
+ou une modification de fréquence invalide ce repère. Une vérification au
+plus tard après quatre heures rattrape une invalidation manquée.
 Les commandes d’envoi commercial et les autorisations globales gardent leur
 rôle. Pour suspendre les nouveaux contrôles, mettre
 `PLACEMENT_DIAGNOSTICS_ENABLED=false` dans les Variables Functions de Netlify.

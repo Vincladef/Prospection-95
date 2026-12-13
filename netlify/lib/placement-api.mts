@@ -4,6 +4,7 @@ import { auditEvent } from "./audit.mts";
 import { sqlOne } from "./db.mts";
 import { envFlag } from "./env.mts";
 import { HttpError, json, parseJson } from "./http.mts";
+import { placementWake } from "./placement-wake.mts";
 
 const serviceCode = z.enum(["email_spam_tester", "inbox_check"]);
 const requestSchema = z.object({
@@ -20,6 +21,7 @@ const conflicts: Record<string, string> = {
   placement_public_consent_required: "Ce fournisseur exige d’accepter la publication des métadonnées du test.",
   placement_service_not_available: "Ce fournisseur n’est pas disponible.",
   placement_idempotency_conflict: "Cette demande correspond à un autre test.",
+  placement_account_cadence_disabled: "Les tests récurrents sont suspendus pour ce compte.",
 };
 
 export async function placementDashboard(request: Request): Promise<Response> {
@@ -29,12 +31,16 @@ export async function placementDashboard(request: Request): Promise<Response> {
     services: unknown[];
     summary: unknown[];
     tests: unknown[];
+    cadence: unknown[];
   }>(`select
     (select coalesce(jsonb_agg(to_jsonb(s) order by priority),'[]') from agent_api.placement_services s) as services,
     (select coalesce(jsonb_agg(to_jsonb(r) order by account_id,service,mailbox_provider nulls first),'[]')
       from agent_api.placement_summary(clock_timestamp()-make_interval(days=>$1),clock_timestamp()) r) as summary,
-    (select coalesce(jsonb_agg(to_jsonb(c) order by requested_at desc,id desc),'[]') from
-      (select * from agent_api.placement_checks order by requested_at desc,id desc limit 25) c) as tests`, [period]);
+    (select coalesce(jsonb_agg(to_jsonb(c)-'position' order by requested_at desc,id desc),'[]') from
+      (select *,row_number() over(partition by account_id,service order by requested_at desc,id desc) as position
+       from agent_api.placement_checks where requested_at>=clock_timestamp()-interval '90 days') c
+      where c.position<=12) as tests,
+    (select coalesce(jsonb_agg(to_jsonb(c) order by account_id),'[]') from agent_api.placement_cadence c) as cadence`, [period]);
   return json({ ...data, enabled: envFlag("PLACEMENT_DIAGNOSTICS_ENABLED", true) });
 }
 
@@ -53,6 +59,7 @@ export async function requestPlacement(request: Request, identity: AdminIdentity
     throw error;
   }
   if (!row) throw new Error("placement_request_missing");
+  await placementWake.wake();
   await auditEvent({ actor: identity.email, requestId, action: "placement_requested",
     entityType: "placement_check", entityId: row.id, metadata: { service: value.service, publicResultsAccepted: value.publicResultsAccepted } });
   return json(row, 202);
@@ -70,7 +77,23 @@ export async function setPlacementAutomation(request: Request, service: string, 
       update app.placement_checks c set status='failed',error_code='placement_automation_disabled'
       from updated s where c.service=s.code and not s.automatic_enabled and c.agent_run_id is not null and c.status='queued'
     ) select * from updated`, [code, value.enabled]);
+  await placementWake.wake();
   await auditEvent({ actor: identity.email, requestId, action: "placement_automation_changed",
     entityType: "placement_service", entityId: code, metadata: value });
   return json(row);
+}
+
+export async function setPlacementTarget(request: Request, service: string, accountId: string, identity: AdminIdentity, requestId: string): Promise<Response> {
+  if (service !== "email_spam_tester") throw new HttpError(404, "placement_cadence_unavailable", "Ce service ne propose pas de fréquence par compte.");
+  const { target } = await parseJson(request, z.object({ target: z.number().int().min(0).max(7).nullable() }));
+  try {
+    await sqlOne("select app.set_placement_target($1,$2,$3::smallint,$4,$5)", [accountId, service, target, identity.email, requestId]);
+  } catch (error) {
+    if (error instanceof Error && error.message === "placement_sender_not_available") {
+      throw new HttpError(409, error.message, conflicts[error.message]);
+    }
+    throw error;
+  }
+  await placementWake.wake();
+  return json({ accountId, service, target });
 }

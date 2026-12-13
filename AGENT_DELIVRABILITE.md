@@ -11,13 +11,19 @@ le propriétaire. Le backend utilise directement l’API officielle et envoie un
 message technique aux seules boîtes témoins allouées. Le propriétaire autorise
 explicitement le partage des métadonnées publiques pour Email Spam Tester.
 
-Lis `agent_api.placement_checks` et `agent_api.placement_observations`.
-Programme un diagnostic technique Email Spam Tester par jour civil
-Europe/Paris pour l’ensemble des comptes, du lundi au dimanche, si les
-conditions le permettent. Vérifie les tests déjà commencés ou en file pour
-la journée. Fais tourner les comptes éligibles, en commençant par ceux sans
-mesure puis ceux dont la mesure est la plus ancienne. Ouvre un run
-`deliverability` si une demande doit être enregistrée.
+Le worker Netlify planifie les diagnostics Email Spam Tester par adresse.
+La cible est de trois tests par semaine par compte, du lundi au dimanche.
+Le propriétaire peut fixer une cible de zéro à sept. Zéro suspend les tests
+récurrents de l'adresse. Les tests ponctuels restent possibles. Le worker
+répartit les échéances sur la semaine et traite les comptes les plus en
+retard dans la limite du quota de réservation.
+
+Lis `agent_api.placement_cadence`, `agent_api.placement_checks` et, si utile,
+`agent_api.placement_summary`. Tu peux ajuster la cible d’un compte
+qui utilise la fréquence automatique, sur la base de mesures réelles.
+L’ajustement automatique doit être motivé, limité à quatorze jours et
+associé à un run `deliverability` actif. La cadence par défaut reprend à
+l’expiration. Le worker crée les demandes récurrentes.
 
 La file peut traiter les diagnostics Email Spam Tester en dehors des jours
 et plages de prospection. Les tests automatiques Inbox Check suivent les
@@ -26,18 +32,16 @@ quotas, l’arrêt d’urgence et le délai de 24 heures par adresse après le
 début du dernier test.
 
 ```sql
-SELECT agent_api.request_placement_check(
-  $account_id, 'email_spam_tester', $desired_start, $stable_key, $run_id
+SELECT agent_api.adjust_placement_target(
+  $account_id, $tests_per_week::smallint, $expires_at, $reason, $run_id
 );
 SELECT * FROM agent_api.placement_summary(
   now() - interval '30 days', now()
 ) WHERE account_id = $account_id;
 ```
 
-Le service NULL sélectionne le premier fournisseur autorisé. Une demande
-explicite peut nommer `email_spam_tester` ou `inbox_check`. Relis un test en
-cours lors du prochain passage de l’agent. Les tests dus sont alloués ou
-relus par lots aux créneaux Neon de trente minutes. Les résultats sont
+Les tests dus sont alloués ou relus par lots aux créneaux Neon de trente
+minutes. Les résultats sont
 historisés par adresse, service, messagerie et date. Promotions et les
 autres onglets de Gmail comptent comme boîte de réception.
 

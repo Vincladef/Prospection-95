@@ -437,3 +437,10 @@ SELECT to_regclass('agent_api.pending_prospect_writing') IS NOT NULL
  AND NOT has_table_privilege('prospection95_agent','app.prospect_iteration_runs','UPDATE')
  AND NOT has_function_privilege('prospection95_agent','agent_api.propose_sequence(uuid,uuid,uuid,text,jsonb,uuid,text)','EXECUTE')
  AS writing_recovery_contract_is_guarded;
+
+SELECT has_table_privilege('prospection95_agent','agent_api.placement_cadence','SELECT')
+   AND has_function_privilege('prospection95_agent','agent_api.adjust_placement_target(uuid,smallint,timestamptz,text,uuid)','EXECUTE')
+   AND NOT has_table_privilege('prospection95_agent','app.placement_account_policies','SELECT')
+   AND NOT has_function_privilege('prospection95_agent','app.plan_placement_day(timestamptz)','EXECUTE')
+   AND has_function_privilege('prospection95_app','app.placement_next_wake(timestamptz,boolean)','EXECUTE')
+   AS placement_cadence_contract_is_guarded;

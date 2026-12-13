@@ -5,6 +5,7 @@ import { sqlOne, sqlTransaction } from "../lib/db.mts";
 import { envFlag } from "../lib/env.mts";
 import { sendGmailMessage } from "../lib/gmail.mts";
 import { nextUtcDay, placementProviders, PlacementServiceError, placementSeedKey } from "../lib/placement-provider.mts";
+import { placementWake } from "../lib/placement-wake.mts";
 import { workerGovernor } from "../lib/worker-idle.mts";
 import { workerFailure, workerResult } from "../lib/worker-response.mts";
 
@@ -152,19 +153,22 @@ async function readTest(task: Task) {
 
 export default async function syncPlacement(_request: Request, _context: Context): Promise<Response> {
   if (!envFlag("PLACEMENT_DIAGNOSTICS_ENABLED", true)) return workerResult(worker, { ok: true, skipped: "disabled" });
-  if (!await workerGovernor.shouldRun("placement") || !await workerGovernor.claimRoutineWindow("placement")) {
+  const cursor = await placementWake.read();
+  if (cursor.skip || !await workerGovernor.shouldRun("placement") || !await workerGovernor.claimRoutineWindow("placement")) {
     return workerResult(worker, { ok: true, skipped: "idle" });
   }
   const started = Date.now();
+  const allowSend = isProductionOutboundEnabled();
   let processed = 0;
   try {
+    if (allowSend) await sqlOne("select app.plan_placement_day(clock_timestamp()) as queued");
     // The aligned cron handles a bounded batch and performs no upstream work
     // when the database has no due tests. A partial report resumes next slot.
     let firstRead: number | undefined;
     let waited = false;
     while (processed < 3 && Date.now() - started < 150_000) {
       const task = await sqlOne<Task>("select * from app.claim_placement_check($1,$2)", [
-        Object.keys(placementProviders), isProductionOutboundEnabled(),
+        Object.keys(placementProviders), allowSend,
       ]);
       if (!task) {
         if (waited || !firstRead || firstRead - started > 120_000) break;
@@ -182,6 +186,8 @@ export default async function syncPlacement(_request: Request, _context: Context
       }
       processed++;
     }
+    const wake = await sqlOne<{ due_at: string | null }>("select app.placement_next_wake(clock_timestamp(),$1) as due_at", [allowSend]);
+    await placementWake.remember(cursor, wake?.due_at);
     if (processed) console.info("placement_jobs_processed", { processed });
     return workerResult(worker, { ok: true, processed });
   } catch (error) {

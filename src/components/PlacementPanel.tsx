@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
-import type { GmailAccount, PlacementDashboard } from "../types";
+import type { GmailAccount, PlacementCadence, PlacementDashboard } from "../types";
 
 const time = (value: string) => new Date(value).toLocaleString("fr-FR", {
   timeZone: "Europe/Paris", dateStyle: "short", timeStyle: "short",
@@ -11,6 +11,43 @@ const states: Record<string, string> = {
   queued: "Planifié", allocating: "Réservation", sending: "Envoi du diagnostic", observing: "Résultats en attente",
   complete: "Terminé", failed: "Échec", creation_unknown: "Réservation incertaine",
 };
+const cadenceStates: Record<string, string> = {
+  service_disabled: "Planification du service désactivée",
+  account_disabled: "Tests récurrents suspendus pour ce compte",
+  account_unavailable: "Compte indisponible pour les tests récurrents",
+  sending_disabled: "Envois suspendus",
+  provider_delayed: "Réservations différées par le fournisseur",
+};
+
+function CadenceControl({ cadence, disabled, save }: {
+  cadence: PlacementCadence;
+  disabled: boolean;
+  save: (target: number | null) => Promise<void>;
+}) {
+  const [target, setTarget] = useState(cadence.owner_target);
+  const state = cadenceStates[cadence.state] ?? states[cadence.state];
+  const due = cadence.due_on ? new Date(cadence.due_on + "T12:00:00Z").toLocaleDateString("fr-FR", {
+    timeZone: "Europe/Paris", weekday: "long", day: "numeric", month: "long",
+  }) : null;
+  return <div className="placement-automation">
+    <div className="placement-toolbar">
+      <label className="field"><span>Tests par semaine pour ce compte</span>
+        <select value={target ?? ""} disabled={disabled}
+          onChange={event => setTarget(event.target.value === "" ? null : Number(event.target.value))}>
+          <option value="">Automatique · 3 par défaut</option>
+          <option value={0}>Suspendus</option>
+          {[1, 2, 3, 4, 5, 6, 7].map(count => <option key={count} value={count}>{count}</option>)}
+        </select>
+      </label>
+      <button className="win-button" type="button" disabled={disabled || target === cadence.owner_target}
+        onClick={() => void save(target)}>Enregistrer la fréquence</button>
+    </div>
+    {state ? <p>{state}{cadence.state === "queued" && cadence.next_action_at ? ` · ${time(cadence.next_action_at)}` : ""}</p>
+      : <p>{due ? `Prochaine échéance · ${due}` : "Échéance calculée au prochain passage."}</p>}
+    {cadence.adjusted_until && cadence.adjustment_reason
+      ? <p>{cadence.target_per_week} tests par semaine jusqu’au {time(cadence.adjusted_until)} · {cadence.adjustment_reason}</p> : null}
+  </div>;
+}
 
 export function PlacementPanel({ accounts }: { accounts: GmailAccount[] }) {
   const senders = accounts.filter(account => account.role !== "test_inbox");
@@ -31,6 +68,7 @@ export function PlacementPanel({ accounts }: { accounts: GmailAccount[] }) {
   const canSend = eligible.some(account => account.id === sender?.id);
   const summary = data?.summary.filter(row => row.account_id === sender?.id && row.service === service?.code) ?? [];
   const tests = data?.tests.filter(row => row.account_id === sender?.id && row.service === service?.code) ?? [];
+  const cadence = data?.cadence?.find(row => row.account_id === sender?.id && row.service === service?.code);
 
   useEffect(() => {
     let current = true;
@@ -74,6 +112,19 @@ export function PlacementPanel({ accounts }: { accounts: GmailAccount[] }) {
     } finally { setBusy(false); }
   }
 
+  async function saveCadence(target: number | null) {
+    if (!cadence) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      await api.setPlacementTarget(cadence.service, cadence.account_id, target);
+      setMessage("Fréquence enregistrée.");
+      setRevision(value => value + 1);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Fréquence non enregistrée.");
+    } finally { setBusy(false); }
+  }
+
   return <section className="placement-panel" aria-labelledby="placement-title">
     <h3 id="placement-title">Placement sur boîtes témoins</h3>
     <div className="placement-toolbar">
@@ -107,15 +158,17 @@ export function PlacementPanel({ accounts }: { accounts: GmailAccount[] }) {
       <button className="win-button primary" type="button" disabled={busy || loading || !data?.enabled || !canSend || service.publishes_results && !consent}
         onClick={() => void queue()}>Planifier un test</button>
       <details className="placement-automation">
-        <summary>Planification par l’agent · {service.automatic_enabled ? "autorisée" : "désactivée"}</summary>
+        <summary>Tests récurrents · {service.automatic_enabled ? "autorisés" : "désactivés"}</summary>
         {service.publishes_results && !service.automatic_enabled ? <label className="check-field">
           <input type="checkbox" checked={automaticConsent} onChange={event => setAutomaticConsent(event.target.checked)} />
-          Autoriser cette publication pour les prochains tests techniques de l’agent.
+          Autoriser cette publication pour les prochains tests techniques récurrents.
         </label> : null}
         <button className="win-button" type="button"
           disabled={busy || loading || !service.automatic_enabled && service.publishes_results && !automaticConsent}
           onClick={() => void setAutomation()}>{service.automatic_enabled ? "Désactiver la planification" : "Autoriser la planification"}</button>
       </details>
+      {cadence ? <CadenceControl key={`${cadence.account_id}:${cadence.owner_target}`} cadence={cadence}
+        disabled={busy || loading} save={saveCadence} /> : null}
     </> : null}
     {summary.length ? <>
       <div className="placement-table-scroll">

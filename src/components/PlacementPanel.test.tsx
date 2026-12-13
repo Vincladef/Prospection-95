@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GmailAccount, PlacementDashboard } from "../types";
 import { PlacementPanel } from "./PlacementPanel";
 
-const api = vi.hoisted(() => ({ placement: vi.fn(), requestPlacement: vi.fn(), setPlacementAutomation: vi.fn() }));
+const api = vi.hoisted(() => ({
+  placement: vi.fn(), requestPlacement: vi.fn(), setPlacementAutomation: vi.fn(), setPlacementTarget: vi.fn(),
+}));
 vi.mock("../lib/api", () => ({ api }));
 
 const account = {
@@ -19,6 +21,10 @@ const data: PlacementDashboard = {
   }],
   summary: [],
   tests: [],
+  cadence: [{
+    account_id: account.id, service: "email_spam_tester", owner_target: null, target_per_week: 3,
+    adjusted_until: null, adjustment_reason: null, due_on: "2026-12-13", next_action_at: null, state: "scheduled",
+  }],
 };
 
 beforeEach(() => {
@@ -46,7 +52,7 @@ describe("placement consent", () => {
 
   it("requires a separate disclosure to authorize recurring agent tests", async () => {
     render(<PlacementPanel accounts={[account]} />);
-    const summary = await screen.findByText(/Planification par l’agent/);
+    const summary = await screen.findByText(/Tests récurrents · désactivés/);
     fireEvent.click(summary);
     const authorize = screen.getByRole("button", { name: "Autoriser la planification" });
     fireEvent.click(screen.getByLabelText(/Autoriser GMass à publier/));
@@ -54,6 +60,18 @@ describe("placement consent", () => {
     fireEvent.click(screen.getByLabelText(/Autoriser cette publication pour les prochains tests/));
     fireEvent.click(authorize);
     await waitFor(() => expect(api.setPlacementAutomation).toHaveBeenCalledExactlyOnceWith("email_spam_tester", true, true));
+    expect(api.requestPlacement).not.toHaveBeenCalled();
+  });
+
+  it("saves a rate only for the selected account and provider", async () => {
+    render(<PlacementPanel accounts={[account]} />);
+    const target = await screen.findByLabelText("Tests par semaine pour ce compte");
+    const save = screen.getByRole("button", { name: "Enregistrer la fréquence" });
+    expect(target).toHaveValue("");
+    expect(save).toBeDisabled();
+    fireEvent.change(target, { target: { value: "5" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(api.setPlacementTarget).toHaveBeenCalledExactlyOnceWith("email_spam_tester", account.id, 5));
     expect(api.requestPlacement).not.toHaveBeenCalled();
   });
 });
