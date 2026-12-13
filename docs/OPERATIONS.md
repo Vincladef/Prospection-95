@@ -892,7 +892,7 @@ ni autorisation de lecture ni confirmation d’une session valide.
 
 1. Dans Comptes Gmail, modifier la délivrabilité et choisir TrulyInbox.
    Copier le prompt dans une conversation ChatGPT privée avec le connecteur
-   Kernel-TrulyInbox. Ouvrir soi-même le site dans la vue de contrôle, vérifier
+   Kernel-TrulyInbox. Vérifier que la vue de contrôle ouvre directement [la connexion TrulyInbox](https://my.trulyinbox.com/login), puis vérifier
    la boîte et confirmer la fin de la connexion. Le profil contient les données
    de session. Protéger l’accès à l’organisation Kernel et au lien temporaire.
 2. Enregistrer uniquement l’identifiant du profil dédié dans l’application.

@@ -52,7 +52,7 @@ export function KernelSetup({
       <p>
         {existing
           ? "Rouvre ce profil pour renouveler la session si nécessaire."
-          : "Copie le prompt, connecte-toi toi-même dans le navigateur Kernel, puis colle ici l’identifiant retourné par ChatGPT."}
+          : "Copie le prompt dans ChatGPT. Le lien Kernel ouvrira la page de connexion TrulyInbox. Connecte-toi, confirme dans le chat puis colle ici l’identifiant du profil."}
       </p>
       <div className="kernel-actions">
         <button type="button" className="win-button" onClick={() => void copy()} disabled={!email.trim()}>

@@ -19,6 +19,24 @@ describe("TrulyInbox manual profile", () => {
     expect(kernelPrompt("user@example.test", profile)).toContain(profile);
     expect(kernelPrompt("user@example.test", "https://secret.test/token")).not.toContain("secret.test");
   });
+  it.each([null, profile])("opens the login page before sharing control (%s)", (existing) => {
+    const prompt = kernelPrompt("user@example.test", existing);
+    const steps = [
+      "manage_browsers create,",
+      'start_url="https://my.trulyinbox.com/login"',
+      "page.bringToFront()",
+      "page.url()",
+      "create_live_view",
+      "Attends que je confirme",
+      "manage_browsers delete",
+    ];
+    let last = -1;
+    for (const step of steps) {
+      expect(prompt.indexOf(step)).toBeGreaterThan(last);
+      last = prompt.indexOf(step);
+    }
+    expect(prompt).not.toContain("à ouvrir moi-même");
+  });
   it.each(["https://example.test/secret", "ti_ws_fixture", "sk-proj-0000", "plain string", "session=cookie"])(
     "rejects links, tokens and secrets (%s)",
     (value) => {
