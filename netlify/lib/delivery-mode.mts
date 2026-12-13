@@ -1,3 +1,4 @@
+import { kernelSchema,kernelSettings,type KernelFields } from "./kernel-settings.mts";
 import { z } from "zod";
 import { stopToCheck, type DeliveryMode, type Warmup } from "../../src/lib/delivery-mode.ts";
 import { pauseBobwork } from "./bobwork.mts";
@@ -12,9 +13,10 @@ export const modeFields = {
   deliveryMode: z.enum(["email_spam_tester", "bobwork", "trulyinbox", "off"]).optional(),
   stopped: z.enum(["bobwork", "trulyinbox"]).optional(),
   truly: trulyAccess.optional(),
+  kernel: kernelSchema.optional(),
   removeTrulyKey: z.boolean().optional(),
 };
-export interface StoredMode {
+export interface StoredMode extends KernelFields {
   email: string;
   role: string;
   delivery_mode: DeliveryMode;
@@ -50,6 +52,7 @@ export async function prepareMode(value: Change, before?: StoredMode) {
       "Désactive et confirme le préchauffage de l’ancienne adresse avant de la modifier.",
     );
   let linked = value.removeTrulyKey || emailChanged ? null : (before?.truly_credential_id ?? null);
+  const kernel=kernelSettings(value.kernel,before,mode,!!emailChanged,!!linked || !!value.truly);
   let report: Awaited<ReturnType<typeof readTruly>> | undefined;
   if (value.truly) {
     if (mode !== "trulyinbox" || value.removeTrulyKey)
@@ -65,7 +68,7 @@ export async function prepareMode(value: Change, before?: StoredMode) {
       })
     ).id;
   }
-  return { mode, pending, linked, report };
+  return { mode, pending, linked, report, kernel };
 }
 
 export async function wakeDelivery({ linked, report }: Awaited<ReturnType<typeof prepareMode>>) {

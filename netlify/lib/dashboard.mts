@@ -252,7 +252,8 @@ export async function loadDashboard(): Promise<Record<string, unknown>> {
       order by conv.campaign_id, conv.prospect_id, m.step, m.content_version desc, m.created_at desc, m.id desc
     `),
     sqlQuery(`
-      select ga.*, tv.metadata->>'status' as truly_status, tv.last_verified_at as truly_at,
+      select ga.*, ga.kernel_until::text as kernel_date,
+             kr.state as kernel_state,kr.requested_at as kernel_at, tv.metadata->>'status' as truly_status, tv.last_verified_at as truly_at,
              tv.verification_error_code as truly_error, policy.effective_daily_limit, policy.decision_id, policy.score as ai_score, policy.rationale as ai_rationale, policy.action as ai_action, policy.decided_at, policy.ai_daily_limit,
              decision_history.items as deliverability_decisions,
              last_scored.score as last_deliverability_score,last_scored.created_at as last_scored_at,
@@ -267,6 +268,9 @@ export async function loadDashboard(): Promise<Record<string, unknown>> {
              diagnostics.results as verifier_results,
              diagnostics.observed_at as verifier_observed_at
       from app.gmail_accounts ga
+      left join lateral (select state, requested_at from app.truly_kernel_reports
+        where account_id=ga.id and binding=ga.kernel_binding and run_id is not null
+        order by requested_at desc limit 1) kr on true
       left join vault.credentials tv on tv.id=ga.truly_credential_id and tv.retired_at is null and tv.kind='trulyinbox'
       left join lateral (
         select b.connected, b.warmup_state, b.metrics, b.observed_at
@@ -620,6 +624,10 @@ export async function loadDashboard(): Promise<Record<string, unknown>> {
       lastScoredDeliverability: row.last_deliverability_score==null?null:{score:nullableNumber(row.last_deliverability_score),at:isoValue(row.last_scored_at)},
       deliveryMode: textValue(row.delivery_mode,"email_spam_tester"),
       stopPending: nullableText(row.stop_pending),
+      kernelProfile: nullableText(row.kernel_profile_id),
+      kernelUntil: nullableText(row.kernel_date),
+      kernelState: nullableText(row.kernel_state),
+      kernelAt: isoValue(row.kernel_at),
       trulyLinked: row.truly_credential_id != null,
       trulyStatus: nullableText(row.truly_status),
       trulyAt: isoValue(row.truly_at),

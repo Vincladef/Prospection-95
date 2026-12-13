@@ -5,6 +5,7 @@ import { InstructionAttachments } from "./InstructionAttachments";
 import { PlacementPanel } from "./PlacementPanel";
 import { BlacklistTable } from "./BlacklistTable";
 import { DeliverySetup, deliveryError, initialDelivery, statusLabels, type DeliveryDraft } from "./DeliverySetup";
+import { kernelLabel } from "./KernelSetup";
 import { modeLabels } from "../lib/delivery-mode";
 
 type SettingsTab = "instructions" | "accounts" | "deliverability" | "prospects";
@@ -182,7 +183,12 @@ function GmailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability
     try {
       const delivery=editorDraft.delivery;
       const mode=editorDraft.role==="test_inbox"?"off":delivery.mode;
+      const allowKernel=delivery.confirmed && !delivery.key && (!editing?.trulyLinked||delivery.removeKey);
       await api.saveGmailAccount({
+        ...(mode==="trulyinbox"?{kernel:{
+          profile:delivery.profile||null,authorizedUntil:allowKernel?delivery.until:null,
+          exceptionConfirmed:allowKernel,reconnected:delivery.reconnected,
+        }}:{}),
         deliveryMode: mode,
         stopped: delivery.stopped,
         removeTrulyKey: delivery.removeKey,
@@ -415,6 +421,7 @@ function GmailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability
                   <strong>{account.email}</strong>
                   <div className="v14-account-summary"><span className={`v14-tag ${state.className}`}>{state.label}</span><small>{roleLabel(account)}</small></div>
                   {account.role!=="test_inbox"?<button type="button" className="v15-steplink delivery-link" onClick={()=>openEditor(account,2)}>{modeLabels[mode]} · Modifier</button>:null}
+                  {mode==="trulyinbox" && account.kernelProfile && !account.trulyLinked?<small>{kernelLabel(account)}</small>:null}
                   {account.stopPending?<small>Arrêt à confirmer · {modeLabels[account.stopPending]}</small>:null}
                   <div className="v42-account-quota"><strong>{account.dailyLimit} emails/jour max.</strong><small>{scheduleLabel(account)}</small><small>Budget appliqué : {account.effectiveDailyLimit ?? account.dailyLimit} emails/jour</small></div>
                 </div>
@@ -438,7 +445,7 @@ function GmailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability
                   <div><b>Coffre privé</b><span>{account.hasCredential ? "Clé enregistrée" : "À configurer"}</span></div>
                   <div><b>SMTP</b><span className={account.smtpVerifiedAt ? "verified-value" : ""}>{account.smtpVerifiedAt ? `✓ Vérifié ${new Date(account.smtpVerifiedAt).toLocaleDateString("fr-FR")}` : "Non vérifié"}</span></div>
                   <div><b>IMAP</b><span className={account.imapVerifiedAt ? "verified-value" : ""}>{account.imapVerifiedAt ? `✓ Vérifié ${new Date(account.imapVerifiedAt).toLocaleDateString("fr-FR")}` : "Non vérifié"}</span></div>
-                  {mode==="trulyinbox"?<div><b>TrulyInbox</b><span>{account.trulyLinked?(account.trulyError?"Synchronisation à vérifier":statusLabels[account.trulyStatus??"unknown"]):"Suivi manuel"}</span></div>:null}
+                  {mode==="trulyinbox"?<div><b>TrulyInbox</b><span>{account.trulyLinked?(account.trulyError?"Synchronisation à vérifier":statusLabels[account.trulyStatus??"unknown"]):kernelLabel(account)}</span></div>:null}
                   {mode==="bobwork"?<><div><b>Warm-up BobWork</b><span>{warmupLabel(account)}</span></div>
                   <div><b>Taux spam sur 7 jours</b><span>{account.bobworkSpamRate7d === null ? "Non mesuré" : `${account.bobworkSpamRate7d}%`}</span></div>
                   <div><b>Dernier contrôle</b><span>{account.bobworkObservedAt ? new Date(account.bobworkObservedAt).toLocaleString("fr-FR") : account.lastSyncAt ? new Date(account.lastSyncAt).toLocaleString("fr-FR") : "Aucune date enregistrée"}</span></div></>:null}

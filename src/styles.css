@@ -6108,3 +6108,10 @@ body {
 .placement-panel .placement-table-scroll { max-height: 360px; }
 .placement-panel .placement-table thead th { position: sticky; top: 0; }
 .placement-panel details ul { max-height: 240px; overflow: auto; padding-left: 20px; }
+
+.kernel-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.kernel-config textarea { width: 100%; margin-top: 6px; padding: 6px; resize: vertical; font: inherit; }
+.kernel-config details[open] .v15-check { margin-block: 8px; }
+.kernel-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px,100%),1fr)); gap: 8px; margin-block: 10px; }
+.kernel-metrics input, .kernel-metrics select { width: 100%; min-width: 0; }
+.kernel-history .placement-table td:last-child { white-space: normal; min-width: 175px; }

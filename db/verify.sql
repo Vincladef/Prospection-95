@@ -31,7 +31,7 @@ SELECT to_regnamespace('app') IS NOT NULL
    AND to_regnamespace('agent_api') IS NOT NULL
    AND to_regnamespace('audit') IS NOT NULL AS all_schemas_exist;
 
-SELECT count(*) = 53 AS all_migrations_registered
+SELECT count(*) = 54 AS all_migrations_registered
 FROM app.schema_migrations
 WHERE version IN (
   '001_foundation',
@@ -86,7 +86,8 @@ WHERE version IN (
   '050_placement_checks',
   '051_daily_placement_schedule',
   '052_placement_account_cadence',
-  '053_deliverability_modes'
+  '053_deliverability_modes',
+  '054_truly_kernel'
 );
 
 SELECT EXISTS (
@@ -457,3 +458,9 @@ SELECT EXISTS(SELECT 1 FROM app.schema_migrations WHERE version='053_deliverabil
  AND NOT EXISTS(SELECT 1 FROM agent_api.placement_cadence c JOIN app.gmail_accounts a
    ON a.id=c.account_id WHERE a.delivery_mode<>'email_spam_tester')
  AS delivery_modes_guarded;
+
+SELECT NOT has_table_privilege('prospection95_agent','app.truly_kernel_reports','SELECT')
+   AND has_table_privilege('prospection95_agent','agent_api.truly_kernel_due','SELECT')
+   AND NOT has_function_privilege('prospection95_crm','agent_api.claim_truly_kernel(uuid,uuid)','EXECUTE')
+   AND has_function_privilege('prospection95_agent','agent_api.record_truly_kernel(uuid,uuid,text,text,jsonb)','EXECUTE')
+   AS truly_kernel_scope_guarded;

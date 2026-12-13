@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { modeLabels } from "../lib/delivery-mode";
 import { BobworkHistoryChart } from "./BobworkHistoryChart";
 import { DeliveryComparison } from "./DeliveryComparison";
+import { KernelReports } from "./KernelReports";
 import { TrulyHistory } from "./TrulyHistory";
 import { api } from "../lib/api";
 import type { GmailAccount, PlacementCadence, PlacementDashboard } from "../types";
@@ -158,6 +159,8 @@ export function PlacementPanel({ accounts, initialAccount }: { accounts: GmailAc
     {sender?<p>Mode de cette adresse · <strong>{modeLabels[mode]}</strong>{sender.stopPending?` · Arrêt à confirmer chez ${modeLabels[sender.stopPending]}`:""}</p>:null}
     {sender && data?<DeliveryComparison account={sender} data={data} days={days}/>:null}
     {changes.length?<details><summary>Changements de mode</summary><ul>{changes.map(row=><li key={row.changed_at}>{time(row.changed_at)} · {modeLabels[row.mode]}{row.stop_pending?` · Arrêt à confirmer chez ${modeLabels[row.stop_pending]}`:""}</li>)}</ul></details>:null}
+    {sender && source==="trulyinbox"?<KernelReports key={"reports-"+sender.id} account={sender}
+      reports={data?.kernelReports?.filter(r=>r.account_id===sender.id)??[]} refresh={()=>setRevision(v=>v+1)}/>:null}
     {sender && source==="trulyinbox"?<TrulyHistory key={sender.id} account={sender} rows={data?.readings?.filter(r=>r.account_id===sender.id)??[]} refresh={()=>setRevision(v=>v+1)}/>:null}
     {sender && source==="bobwork"?<BobworkHistoryChart key={sender.id} points={sender.bobworkHistory??[]} accountEmail={sender.email} period={days}/>:null}
     {sender && service && mode==="email_spam_tester" ? <>

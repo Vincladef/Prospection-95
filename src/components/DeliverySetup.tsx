@@ -1,3 +1,5 @@
+import { KernelSetup } from "./KernelSetup";
+import { profilePattern, parisDay } from "../lib/truly-kernel";
 import { useState } from "react";
 import { api } from "../lib/api";
 import { modeLabels, stopToCheck, type DeliveryMode, type Warmup } from "../lib/delivery-mode";
@@ -10,12 +12,20 @@ export interface DeliveryDraft {
   workspace: string;
   key: string;
   removeKey: boolean;
+  profile:string;
+  confirmed:boolean;
+  until:string;
+  reconnected:boolean;
 }
 
 export function initialDelivery(account?: GmailAccount | null): DeliveryDraft {
   return {
     mode: account?.deliveryMode ?? "email_spam_tester",
     bobworkSetupConfirmed: account?.bobworkSetupConfirmed ?? false,
+    profile: account?.kernelProfile??"",
+    confirmed: !!account?.kernelUntil && account.kernelUntil>=parisDay(),
+    until:account?.kernelUntil??"",
+    reconnected:false,
     workspace: "",
     key: "",
     removeKey: false,
@@ -47,6 +57,11 @@ export function deliveryError(draft: DeliveryDraft, account: GmailAccount | null
     (!/^[1-9]\d{0,14}$/.test(draft.workspace) || !/^ti_(?:ws|pk)_[!-~]{2,506}$/.test(draft.key))
   )
     return "Renseigne l’identifiant numérique de l’espace et la clé API, ou laisse les deux champs vides.";
+  if(draft.mode==="trulyinbox" && draft.profile){
+    if(!profilePattern.test(draft.profile))return "Colle uniquement l’identifiant du profil Kernel. Les liens et les clés sont refusés.";
+    if(draft.confirmed && !draft.key && (!account?.trulyLinked||draft.removeKey) && draft.until<parisDay())
+      return "Indique la date de fin de l’autorisation TrulyInbox.";
+  }
   return null;
 }
 
@@ -238,6 +253,7 @@ export function DeliverySetup({
               Créer un mot de passe d’application Google ↗
             </a>
           </div>
+          <KernelSetup value={value} account={account} email={email} patch={patch}/>
           <details className="v15-panel" open={account?.trulyLinked || Boolean(value.key || value.workspace)}>
             <summary>
               Synchronisation API facultative · {account?.trulyLinked ? "clé enregistrée" : "hors offre gratuite"}

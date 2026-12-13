@@ -882,3 +882,42 @@ Recette sur une branche isolée avec `db/tests/050_placement_checks.sql` à
 `db/tests/053_deliverability_modes.sql`, puis `db/verify.sql`. Pour un retour
 arrière, privilégier la désactivation locale par adresse. Conserver la migration
 et le filtrage BobWork du worker. Un ancien worker lit toutes les boîtes.
+
+## Profil Kernel par boîte TrulyInbox · migration 054
+
+Les [conditions TrulyInbox, § 5](https://www.trulyinbox.com/terms/) réservent
+l’accès automatisé à leur API. Par défaut, le propriétaire utilise le navigateur
+interactif et reporte lui-même les chiffres. La création d’un profil ne vaut
+ni autorisation de lecture ni confirmation d’une session valide.
+
+1. Dans Comptes Gmail, modifier la délivrabilité et choisir TrulyInbox.
+   Copier le prompt dans une conversation ChatGPT privée avec le connecteur
+   Kernel-TrulyInbox. Ouvrir soi-même le site dans la vue de contrôle, vérifier
+   la boîte et confirmer la fin de la connexion. Le profil contient les données
+   de session. Protéger l’accès à l’organisation Kernel et au lien temporaire.
+2. Enregistrer uniquement l’identifiant du profil dédié dans l’application.
+   Dans Tests & réception, saisir les statistiques d’une seule période.
+   Les instantanés manuels ou Kernel ne s’ajoutent jamais aux totaux quotidiens.
+3. Seulement sur dérogation explicite de TrulyInbox, cocher la confirmation et
+   renseigner sa date de fin incluse (Paris). La tâche ChatGPT existante lit les
+   échéances en lot. La base réserve au plus un passage par période de sept jours
+   civils et par association. Une clé API configurée désactive cette lecture.
+   Le mandat actif figure dans [le contrat de l’agent](../AGENT_DELIVRABILITE.md).
+4. Une demande de connexion, une mauvaise boîte, un accès restreint ou un
+   connecteur manquant suspendent les tentatives. Résoudre le problème puis
+   réutiliser le prompt du même profil et confirmer le rétablissement dans
+   l’application. Une réservation interrompue devient caduque après deux heures.
+   Les erreurs transitoires attendent l’échéance hebdomadaire suivante.
+
+Décocher l’autorisation pour arrêter les lectures ou effacer l’identifiant pour
+dissocier le profil. Le changement de mode annule l’autorisation. L’historique
+reste en base. Pour révoquer une session à la source, intervenir également dans
+TrulyInbox et Kernel. Voir la documentation sur les [profils persistants](https://www.kernel.sh/docs/browsers/profiles/save-and-reuse)
+et la [vue de contrôle](https://www.kernel.sh/docs/browsers/live-view).
+
+Appliquer 054 avant le code applicatif et la mise à jour de la tâche existante.
+Sur branche temporaire, exécuter `db/tests/054_truly_kernel.sql` et
+`db/verify.sql`. Comparer la file sortante avant et après lorsque des travaux
+existaient déjà. Pour revenir en arrière, restaurer le mandat précédent, retirer
+les autorisations dans l’interface et restaurer le déploiement précédent.
+Conserver la migration et l’historique.

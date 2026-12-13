@@ -104,3 +104,14 @@ it("compares measurements on their own denominators without mixing mailboxes", a
   expect(row).toHaveTextContent("1 / 10 · manuel");
   expect(api.requestPlacement).not.toHaveBeenCalled();
 });
+
+it("keeps dashboard snapshots out of the daily denominator and separates unknowns from zero", async () => {
+  api.placement.mockResolvedValue({...data,kernelReports:[
+    {account_id:account.id,id:"fixture1",source:"kernel",state:"observed",period:"7d",at:"2026-12-10",metrics:{sent:123,spam:0}},
+    {account_id:"other",id:"fixture2",source:"manual",state:"observed",period:"30d",at:"2026-12-09",metrics:{sent:456}},
+  ]});
+  render(<PlacementPanel accounts={[{...account,deliveryMode:"trulyinbox",kernelProfile:"example-fixture"}]}/>);
+  expect(await screen.findByText(/Envois 123 · Spams détectés 0/)).toBeInTheDocument();
+  expect(screen.queryByText(/Envois 456/)).not.toBeInTheDocument();
+  expect(screen.getByText(/Aucun envoi mesuré/)).toBeInTheDocument();
+});

@@ -1,3 +1,4 @@
+import type { KernelReport,KernelState } from "./lib/truly-kernel";
 import type { DeliveryMode, Warmup } from "./lib/delivery-mode";
 export type MessageStatus =
   | "draft"
@@ -139,6 +140,10 @@ export interface Prospect {
 export interface GmailAccount {
   deliveryMode?: DeliveryMode;
   stopPending?: Warmup|null;
+  kernelProfile?: string|null;
+  kernelState?: KernelState|null;
+  kernelAt?: string|null;
+  kernelUntil?: string|null;
   trulyLinked?: boolean;
   trulyStatus?: string|null;
   trulyError?: string|null;
@@ -419,6 +424,7 @@ export interface TrulyReading {
 }
 export interface PlacementDashboard {
   readings?: TrulyReading[];
+  kernelReports?: KernelReport[];
   changes?: {account_id:string;changed_at:string;mode:DeliveryMode;stop_pending:Warmup|null}[];
   enabled: boolean;
   services: PlacementService[];

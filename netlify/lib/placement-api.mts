@@ -33,6 +33,7 @@ export async function placementDashboard(request: Request): Promise<Response> {
     tests: unknown[];
     cadence: unknown[];
     readings: unknown[];
+    kernelReports: unknown[];
     changes: unknown[];
   }>(`select
     (select coalesce(jsonb_agg(to_jsonb(s) order by priority),'[]') from agent_api.placement_services s) as services,
@@ -45,6 +46,10 @@ export async function placementDashboard(request: Request): Promise<Response> {
        where coalesce(t.started_at,t.requested_at)>=now()-make_interval(days=>$1)) c) as tests,
     (select coalesce(jsonb_agg(to_jsonb(r) order by day desc,source),'[]') from app.truly_daily r
        where day>=(now() at time zone 'UTC')::date-$1::int) as readings,
+    (select coalesce(jsonb_agg(to_jsonb(k) order by k.at desc),'[]') from (
+       select id,account_id,coalesce(observed_at,requested_at) as at,state,period,metrics,
+         case when run_id is null then 'manual' else 'kernel' end as source
+       from app.truly_kernel_reports where requested_at>=now()-make_interval(days=>$1)) k) as "kernelReports",
     (select coalesce(jsonb_agg(to_jsonb(h) order by changed_at desc),'[]') from app.delivery_mode_history h
        where changed_at>=now()-make_interval(days=>$1)) as changes,
     (select coalesce(jsonb_agg(to_jsonb(c) order by account_id),'[]') from agent_api.placement_cadence c) as cadence`, [period]);

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import type { GmailAccount, TrulyReading } from "../types";
 import { api } from "../lib/api";
+import { kernelLabel } from "./KernelSetup";
 import { statusLabels } from "./DeliverySetup";
 
 export function TrulyHistory({
@@ -47,12 +48,12 @@ export function TrulyHistory({
   }
   return (
     <section>
-      <h4>Préchauffage TrulyInbox</h4>
+      <h4>Préchauffage TrulyInbox · Journées UTC</h4>
       {active ? (
         <p>
           {account.trulyLinked
             ? `API · ${statusLabels[account.trulyStatus ?? "unknown"] ?? "État inconnu"}`
-            : "Suivi manuel"}
+            : kernelLabel(account)}
           {account.trulyAt
             ? ` · Dernière synchronisation le ${new Date(account.trulyAt).toLocaleString("fr-FR")}`
             : ""}

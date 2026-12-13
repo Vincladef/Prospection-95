@@ -211,3 +211,35 @@ it("opens the right delivery step, asks for a stop and saves TrulyInbox without 
   await waitFor(()=>expect(apiMocks.saveGmailAccount).toHaveBeenLastCalledWith(expect.objectContaining({deliveryMode:"trulyinbox",stopped:"bobwork"}),account.id));
   expect(apiMocks.saveGmailAccount.mock.calls.at(-1)?.[0]).not.toHaveProperty("truly");
 });
+
+it("copies the private prompt and associates one profile without authorizing browser reads",async()=>{
+  const writeText=vi.fn().mockResolvedValue(undefined);
+  const original=Object.getOwnPropertyDescriptor(navigator,"clipboard");
+  Object.defineProperty(navigator,"clipboard",{value:{writeText},configurable:true});
+  try {
+    apiMocks.saveGmailAccount.mockClear();
+    render(<SettingsView settings={settings} accounts={[{...account,deliveryMode:"trulyinbox"}]} providers={[]} attachments={[]} prospects={[]} onMutated={vi.fn()}/>);
+    fireEvent.click(screen.getByRole("button",{name:"TrulyInbox · Modifier"}));
+    fireEvent.click(screen.getByRole("button",{name:"Copier le prompt"}));
+    expect(await screen.findByText(/Prompt copié/)).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining(account.email));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("Kernel-TrulyInbox"));
+    fireEvent.change(screen.getByLabelText("Identifiant du profil Kernel"),{target:{value:"fixture-12345"}});
+    fireEvent.click(screen.getByRole("button",{name:"Continuer →"}));
+    fireEvent.click(screen.getByRole("button",{name:"Enregistrer les modifications"}));
+    await waitFor(()=>expect(apiMocks.saveGmailAccount).toHaveBeenCalledWith(expect.objectContaining({
+      kernel:{profile:"fixture-12345",authorizedUntil:null,exceptionConfirmed:false,reconnected:false}
+    }),account.id));
+  } finally{
+    if(original)Object.defineProperty(navigator,"clipboard",original);
+    else Reflect.deleteProperty(navigator,"clipboard");
+  }
+});
+
+it("shows expired sessions and reuses the linked profile in the reconnection prompt",()=>{
+  render(<SettingsView settings={settings} accounts={[{...account,deliveryMode:"trulyinbox",kernelProfile:"fixture-reuse",kernelState:"expired"}]} providers={[]} attachments={[]} prospects={[]} onMutated={vi.fn()}/>);
+  expect(screen.getAllByText(/Session expirée/).length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("button",{name:"TrulyInbox · Modifier"}));
+  expect((screen.getByLabelText("Prompt Kernel-TrulyInbox") as HTMLTextAreaElement).value).toContain("fixture-reuse");
+  expect(screen.getByLabelText(/J’ai rétabli/)).not.toBeChecked();
+});

@@ -143,6 +143,8 @@ export const api = {
     }),
   verifyTruly: (input:{email:string;workspace:string;key:string}) =>
     request<{status:string;days:number}>("/trulyinbox/verify", {method:"POST",body:JSON.stringify(input)}),
+  saveKernelReport:(id:string,input:{id:string;period:string;metrics:Record<string,number>})=>
+    request(`/trulyinbox/${encodeURIComponent(id)}/report`,{method:"POST",body:JSON.stringify(input)}),
   saveTrulyReading: (id:string,input:{date:string;sent:number;spam:number}) =>
     request(`/trulyinbox/${encodeURIComponent(id)}`,{method:"POST",body:JSON.stringify(input)}),
   syncBobwork: () =>
