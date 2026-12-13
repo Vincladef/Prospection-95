@@ -6094,3 +6094,17 @@ body {
 .placement-table { border-collapse: collapse; width: 100%; font-size: .9em; }
 .placement-table th, .placement-table td { border: 1px solid #aaa; padding: 4px 6px; white-space: nowrap; text-align: left; }
 .placement-table thead th { background: #d4d0c8; }
+
+.delivery-setup { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.delivery-setup .v15-panel, .delivery-setup .win-alert { display: grid; gap: 8px; min-width: 0; }
+.delivery-setup .win-alert { background: #fff9d6; color: #413700; }
+.delivery-setup .v15-panel p, .delivery-setup .win-alert p { margin: 0; }
+.delivery-setup .win-button { justify-self: start; }
+.delivery-setup summary, .placement-panel summary { cursor: pointer; font-weight: bold; }
+.delivery-setup summary { padding: 4px 0; }
+.delivery-link { display: block; margin-block: 4px; white-space: normal; text-align: left; }
+.placement-panel .placement-toolbar { margin-top: 8px; }
+.placement-panel .field { min-width: 0; max-width: 100%; }
+.placement-panel .placement-table-scroll { max-height: 360px; }
+.placement-panel .placement-table thead th { position: sticky; top: 0; }
+.placement-panel details ul { max-height: 240px; overflow: auto; padding-left: 20px; }

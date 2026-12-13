@@ -2,6 +2,16 @@
 
 Ce document est le contrat opérationnel de la planification ChatGPT chargée de la délivrabilité. Son rôle PostgreSQL LOGIN est membre uniquement de `prospection95_agent`. TinyFish est utilisé depuis ChatGPT ; il n'existe pas d'API TinyFish dans le backend.
 
+## Mode choisi par le propriétaire
+
+La vue `agent_api.placement_cadence` contient uniquement les adresses en mode
+Email Spam Tester. Ne planifie aucun test pour une adresse absente et ne compense
+jamais cette absence avec un autre vérificateur. Les résultats restent visibles
+après une bascule. Un ancien relevé BobWork ne confirme aucune activité actuelle.
+Les préchauffages, les confirmations de pause, les clés TrulyInbox et les
+changements de mode sont réservés au propriétaire. Aucun changement de mode
+n’autorise une hausse de volume commercial.
+
 ## Mesures de placement
 
 Email Spam Tester est le vérificateur de placement prioritaire. Inbox Check
@@ -65,7 +75,7 @@ L'agent choisit les contrôles utiles, consulte les vérificateurs autorisés, i
 
 Il ne doit jamais :
 
-- accéder à Gmail, SMTP, IMAP, BobWork ou au coffre directement ;
+- accéder à Gmail, SMTP, IMAP, BobWork, TrulyInbox ou au coffre directement ;
 - envoyer lui-même un email de diagnostic ;
 - contourner un quota, CAPTCHA, inscription ou paiement ;
 - inventer une mesure absente ou transformer une estimation en fait ;

@@ -839,3 +839,46 @@ plus tard après quatre heures rattrape une invalidation manquée.
 Les commandes d’envoi commercial et les autorisations globales gardent leur
 rôle. Pour suspendre les nouveaux contrôles, mettre
 `PLACEMENT_DIAGNOSTICS_ENABLED=false` dans les Variables Functions de Netlify.
+
+## Modes de délivrabilité par adresse · migration 053
+
+Dans Comptes Gmail, cliquer sur le mode de l’adresse. Le choix agit sur la
+collecte locale et la file de placement. Les limites, pauses commerciales et
+fréquences enregistrées sont conservées. Les expéditeurs existants restent en
+mode Email Spam Tester. Une ancienne déclaration BobWork ou un dernier état
+actif invite à vérifier l’arrêt. Cette indication ne prouve aucune activité.
+Un changement annule les réservations locales en attente. Un SMTP déjà accepté
+ou incertain peut encore produire un résultat, sans nouvel envoi.
+
+Pour quitter un préchauffage, utiliser la commande explicite de pause, ou
+vérifier le compte sur le site puis confirmer la pause. La commande agit
+immédiatement, même en cas d’annulation ultérieure de l’édition. À défaut de
+confirmation, le suivi peut être désactivé et l’arrêt reste à vérifier avant de
+choisir un autre préchauffage. Les activations et les plafonds externes restent
+chez les fournisseurs. L’arrêt d’urgence de Prospection 95 protège ses propres
+envois. Il faut aussi interrompre les préchauffages externes chez le fournisseur.
+
+- BobWork conserve son accès serveur et la synchronisation groupée toutes les
+  six heures si au moins une adresse l’utilise. Vérifier les places et les
+  conditions du compte sur [BobWork](https://emailwarmup.bobwork.ai/api).
+- L’[offre gratuite TrulyInbox](https://www.trulyinbox.com/pricing/) prévoit une
+  boîte et dix messages quotidiens. La [documentation v2](https://dev.trulyinbox.com/docs/migration)
+  exclut l’API du gratuit. Après connexion Google chez TrulyInbox, saisir
+  les journées UTC complètes dans Tests & réception. Un relevé manuel reste
+  distinct du relevé API. Le total privilégie l’API en cas de doublon.
+- Si l’offre donne accès à l’API, renseigner l’espace numérique et la clé v2
+  individuelle dans le formulaire sécurisé. Les droits `accounts:read` et
+  `analytics:read` permettent de vérifier l’adresse et de lire le
+  [rapport de trente jours](https://dev.trulyinbox.com/docs/reports/account-stats).
+  Le droit `warmup:manage` est facultatif pour la [pause](https://dev.trulyinbox.com/docs/warmup/pause).
+  Le worker existant `sync-bobwork` relève les journées terminées une fois
+  par jour UTC, par lots de vingt comptes, quatre lectures simultanées.
+  Les quotas retardent la prochaine lecture. Une erreur de droits, de formule
+  ou d’identité bloque les lectures automatiques jusqu’à une nouvelle validation
+  de la clé. Retirer la clé dans l’éditeur la retire du service local. Pour
+  la révoquer chez TrulyInbox, utiliser aussi son espace de gestion.
+
+Recette sur une branche isolée avec `db/tests/050_placement_checks.sql` à
+`db/tests/053_deliverability_modes.sql`, puis `db/verify.sql`. Pour un retour
+arrière, privilégier la désactivation locale par adresse. Conserver la migration
+et le filtrage BobWork du worker. Un ancien worker lit toutes les boîtes.

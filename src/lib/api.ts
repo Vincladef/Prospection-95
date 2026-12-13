@@ -128,7 +128,7 @@ export const api = {
     }),
   deleteProvider: (id: string) =>
     request(`/providers/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  placement: (days: 7 | 30 | 90) => request<PlacementDashboard>(`/placement?days=${days}`),
+  placement: (days: 7 | 30 | 90 | 180) => request<PlacementDashboard>(`/placement?days=${days}`),
   requestPlacement: (input: { accountId: string; service: string; requestKey: string; publicResultsAccepted: boolean }) =>
     request<{ id: string }>("/placement", { method: "POST", body: JSON.stringify(input) }),
   setPlacementAutomation: (service: string, enabled: boolean, publicResultsAccepted: boolean) =>
@@ -137,6 +137,14 @@ export const api = {
     request(`/placement/${encodeURIComponent(service)}/cadence/${encodeURIComponent(accountId)}`, {
       method: "PATCH", body: JSON.stringify({ target }),
     }),
+  pauseWarmup: (id:string, service:string, version:number) =>
+    request<{paused:true}>(`/gmail-accounts/${encodeURIComponent(id)}/pause-warmup`,{
+      method:"POST",body:JSON.stringify({service,version,confirm:true}),
+    }),
+  verifyTruly: (input:{email:string;workspace:string;key:string}) =>
+    request<{status:string;days:number}>("/trulyinbox/verify", {method:"POST",body:JSON.stringify(input)}),
+  saveTrulyReading: (id:string,input:{date:string;sent:number;spam:number}) =>
+    request(`/trulyinbox/${encodeURIComponent(id)}`,{method:"POST",body:JSON.stringify(input)}),
   syncBobwork: () =>
     request<{ ok: true; records: number; resources: string[]; observedAt: string | null }>("/bobwork/sync", { method: "POST" }),
   uploadInstructionAttachment: (input: { file: File; scope: "global" | "campaign"; campaignId?: string | null; fieldKey: string }) => {

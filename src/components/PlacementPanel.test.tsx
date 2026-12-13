@@ -75,3 +75,32 @@ describe("placement consent", () => {
     expect(api.requestPlacement).not.toHaveBeenCalled();
   });
 });
+
+it("separates histories without enabling a test or counting duplicate manual readings",async()=>{
+  const reading={account_id:account.id,day:"2026-12-10",delivered:null,bounced:null};
+  api.placement.mockResolvedValue({...data,readings:[
+    {...reading,source:"manual",sent:12,spam:3},{...reading,source:"api",sent:10,spam:2},
+    {...reading,source:"manual",account_id:"other",sent:50,spam:5},
+  ]});
+  render(<PlacementPanel accounts={[{...account,deliveryMode:"off"}]}/>);
+  await screen.findByText("Aucun placement mesuré sur cette période.");
+  expect(screen.queryByText("Planifier un test")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Historique du service"),{target:{value:"trulyinbox"}});
+  expect(screen.getByText(/2 spams détectés sur 10 envois/)).toBeInTheDocument();
+  expect(screen.queryByText("Ajouter un relevé manuel")).not.toBeInTheDocument();
+  expect(api.requestPlacement).not.toHaveBeenCalled();
+});
+
+it("compares measurements on their own denominators without mixing mailboxes", async () => {
+  const at=new Date(Date.now()-86400000).toISOString();
+  api.placement.mockResolvedValue({...data,
+    tests:[{id:"check",account_id:account.id,service:"email_spam_tester",started_at:at,requested_at:at,status:"complete",spam:6,classified:28}],
+    readings:[{account_id:account.id,day:at.slice(0,10),source:"manual",sent:10,spam:1}],
+  });
+  render(<PlacementPanel accounts={[{...account,bobworkHistory:[{at,spamRate7d:20,sent7d:65,errors7d:0}]}]}/>);
+  fireEvent.click(await screen.findByText("Comparer les relevés par date"));
+  const row=screen.getByText("6 / 28").closest("tr");
+  expect(row).toHaveTextContent("20 % · 65 envois");
+  expect(row).toHaveTextContent("1 / 10 · manuel");
+  expect(api.requestPlacement).not.toHaveBeenCalled();
+});

@@ -7,8 +7,8 @@ type Metric="spamRate7d"|"sent7d"|"errors7d";
 const labels:Record<Metric,string>={spamRate7d:"Taux de spam (7 j)",sent7d:"Envois BobWork (7 j)",errors7d:"Erreurs BobWork (7 j)"};
 const date=(at:string,long=false)=>new Date(at).toLocaleString("fr-FR",{timeZone:"Europe/Paris",day:"numeric",month:"short",...(long?{year:"numeric",hour:"2-digit",minute:"2-digit"}:{})});
 
-export function BobworkHistoryChart({points,accountEmail}:{points:Point[];accountEmail:string}){
- const[metric,setMetric]=useState<Metric>("spamRate7d");const[days,setDays]=useState(30);const[selected,setSelected]=useState<number|null>(null);
+export function BobworkHistoryChart({points,accountEmail,period}:{points:Point[];accountEmail:string;period?:number}){
+ const[metric,setMetric]=useState<Metric>("spamRate7d");const[localDays,setDays]=useState(30);const days=period??localDays;const[selected,setSelected]=useState<number|null>(null);
  const svg=useRef<SVGSVGElement>(null);const[width,setWidth]=useState(760);
  const data=useMemo(()=>points.filter(p=>Number.isFinite(Date.parse(p.at))&&Date.parse(p.at)>=Date.now()-days*86400000).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)),[points,days]);
  const valid=data.filter(p=>p[metric]!=null&&Number.isFinite(p[metric]));
@@ -30,10 +30,10 @@ export function BobworkHistoryChart({points,accountEmail}:{points:Point[];accoun
   <div className="bw-chart-heading"><strong>Évolution BobWork</strong><small>{data.length} observation{data.length===1?"":"s"}</small></div>
   <div className="bw-chart-controls">
    <label>Indicateur<select aria-label={`Indicateur BobWork de ${accountEmail}`} value={metric} onChange={e=>{setMetric(e.target.value as Metric);setSelected(null);}}>{Object.entries(labels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
-   <label>Période<select aria-label={`Période BobWork de ${accountEmail}`} value={days} onChange={e=>{setDays(Number(e.target.value));setSelected(null);}}><option value={7}>7 jours</option><option value={30}>30 jours</option><option value={180}>Tout l’historique (180 j max.)</option></select></label>
+   {!period?<label>Période<select aria-label={`Période BobWork de ${accountEmail}`} value={days} onChange={e=>{setDays(Number(e.target.value));setSelected(null);}}><option value={7}>7 jours</option><option value={30}>30 jours</option><option value={180}>Tout l’historique (180 j max.)</option></select></label>:null}
   </div>
   {current?<>
-   <div className="bw-chart-reading" aria-live="polite"><b>{format(current[metric]!)}</b><span>{labels[metric]} · {date(current.at,true)}</span></div>
+   <div className="bw-chart-reading" aria-live="polite"><b>{format(current[metric]!)}</b>{current.sent7d!=null?<small>{current.sent7d} envois sur 7 j</small>:null}<span>{labels[metric]} · {date(current.at,true)}</span></div>
    <svg ref={svg} viewBox={`0 0 ${width} 225`} role="img" aria-label={`${labels[metric]} : évolution pour ${accountEmail}`}>
     {[0,1,2,3,4].map(i=><g key={i}><line x1={55} x2={right} y1={y(max*i/4)} y2={y(max*i/4)}/><text x={47} y={y(max*i/4)+4} textAnchor="end">{max*i/4}{percent?" %":""}</text></g>)}
     {segments.map((s,i)=><polyline key={i} className={`bw-series bw-${metric}`} points={s.map(p=>`${x(p.at)},${y(p[metric]!)}`).join(" ")}/>)}

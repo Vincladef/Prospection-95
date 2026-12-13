@@ -74,7 +74,7 @@ describe("SettingsView Gmail V53", () => {
   it("keeps the latest scored assessment visible as historical when the current decision has no score",()=>{
     render(<SettingsView settings={settings} accounts={[{...account,deliverabilityScore:null,
       lastScoredDeliverability:{score:75,at:"2026-11-03T06:00:00Z"},deliverabilityAssessedAt:"2026-11-05T06:00:00Z",
-      bobworkHealthScore:99,bobworkSpamRate7d:6.9}]} providers={[]} attachments={[]} prospects={[]} onMutated={vi.fn()}/>);
+      deliveryMode:"bobwork",bobworkHealthScore:99,bobworkSpamRate7d:6.9}]} providers={[]} attachments={[]} prospects={[]} onMutated={vi.fn()}/>);
     expect(screen.getByText("75/100")).toBeInTheDocument();expect(screen.getByText("Dernier indice chiffré · historique")).toBeInTheDocument();
     expect(screen.getByText(/Indice du 03\/11\/2026/)).toBeInTheDocument();expect(screen.getByText("Spam BobWork (7 j) : 6,9%")).toBeInTheDocument();
     expect(screen.queryByText("99/100")).not.toBeInTheDocument();expect(screen.queryByText(/analyse IA à venir/)).not.toBeInTheDocument();
@@ -109,6 +109,7 @@ describe("SettingsView Gmail V53", () => {
     const wednesday = screen.getByLabelText("Mer");
     fireEvent.click(wednesday);
     fireEvent.click(screen.getByRole("button", { name: "Continuer →" }));
+    fireEvent.change(screen.getByLabelText("Mode de délivrabilité"),{target:{value:"bobwork"}});
     expect(screen.getByRole("link",{name:/Ouvrir le dashboard BobWork/})).toHaveAttribute("href","https://emailwarmup.bobwork.ai/app");
     fireEvent.click(screen.getByRole("checkbox",{name:/Oui, j’ai connecté cette boîte/}));
     fireEvent.click(screen.getByRole("button", { name: "Continuer →" }));
@@ -193,4 +194,20 @@ describe("SettingsView blacklist", () => {
     fireEvent.change(screen.getByLabelText("Filtrer les prospects"), { target: { value: "all" } });
     expect(currentSignal.aborted).toBe(true);
   });
+});
+
+it("opens the right delivery step, asks for a stop and saves TrulyInbox without a paid plan",async()=>{
+  apiMocks.saveGmailAccount.mockResolvedValue({});
+  render(<SettingsView settings={settings} accounts={[{...account,deliveryMode:"bobwork"}]} providers={[]} attachments={[]} prospects={[]} onMutated={vi.fn()}/>);
+  fireEvent.click(screen.getByRole("button",{name:"BobWork · Modifier"}));
+  fireEvent.change(screen.getByLabelText("Mode de délivrabilité"),{target:{value:"trulyinbox"}});
+  expect(screen.queryByText(/Créer un compte TrulyInbox/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox",{name:/Je confirme que BobWork/}));
+  expect(screen.getByRole("link",{name:/Créer un compte TrulyInbox/})).toHaveAttribute("href","https://my.trulyinbox.com/register");
+  expect(screen.getByRole("link",{name:/Créer un mot de passe/})).toHaveAttribute("href","https://myaccount.google.com/apppasswords");
+  expect(screen.getByLabelText("Clé API TrulyInbox")).toHaveAttribute("type","password");
+  fireEvent.click(screen.getByRole("button",{name:"Continuer →"}));
+  fireEvent.click(screen.getByRole("button",{name:"Enregistrer les modifications"}));
+  await waitFor(()=>expect(apiMocks.saveGmailAccount).toHaveBeenLastCalledWith(expect.objectContaining({deliveryMode:"trulyinbox",stopped:"bobwork"}),account.id));
+  expect(apiMocks.saveGmailAccount.mock.calls.at(-1)?.[0]).not.toHaveProperty("truly");
 });

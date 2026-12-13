@@ -1,5 +1,5 @@
 import { fetchBobworkAccounts, fetchBobworkResources } from "./bobwork.mts";
-import { sqlOne, sqlQuery } from "./db.mts";
+import { sqlOne, sqlQuery, sqlTransaction } from "./db.mts";
 
 function safeRecord(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return { value: String(value) };
@@ -46,6 +46,7 @@ export async function syncBobworkAccounts(force = false): Promise<BobworkSyncRes
       update app.bobwork_connections
       set status = 'configured', last_sync_at = clock_timestamp(), last_error_code = null, updated_at = clock_timestamp()
       where singleton
+        and exists(select 1 from app.gmail_accounts where delivery_mode='bobwork' and deleted_at is null and role<>'test_inbox')
         and ($1::boolean or last_sync_at is null or last_sync_at < clock_timestamp() - interval '5 hours')
       returning singleton
     `, [force]);
@@ -54,40 +55,36 @@ export async function syncBobworkAccounts(force = false): Promise<BobworkSyncRes
 
     const [result, extraResources] = await Promise.all([fetchBobworkAccounts(), fetchBobworkResources()]);
     const records = result.records.slice(0, 100);
-    for (const raw of records) {
+    const payload = records.map(raw => {
       const record = safeRecord(raw);
       const email = scalarField(record, "email", "emailAddress", "email_address", "address")?.toLowerCase() ?? null;
-      const account = email
-        ? await sqlOne<{ id: string }>(
-            `select id::text from app.gmail_accounts where normalized_email = app.canonical_email($1) and deleted_at is null`,
-            [email],
-          )
-        : null;
       const explicitState = scalarField(record, "warmupState", "warmup_state", "warmupStatus", "warmup_status", "status")?.toLowerCase();
       const warmupState = explicitState && ["active", "paused", "interrupted", "inactive", "unknown"].includes(explicitState)
         ? explicitState
         : "unknown";
       const connected = booleanField(record, "connected", "isConnected", "is_connected");
-      await sqlQuery(`
-        insert into app.bobwork_snapshots
-          (account_id, remote_account_ref, connected, warmup_state, metrics, anomalies, observed_at)
-        values ($1::uuid, $2, $3, $4, $5::jsonb, '[]'::jsonb, $6::timestamptz)
-      `, [account?.id ?? null, scalarField(record, "id", "accountId", "account_id", "mailboxId", "mailbox_id", "email"),
-        connected, warmupState, JSON.stringify(record), result.observedAt]);
-    }
-    for (const resource of extraResources) {
-      await sqlQuery(`
-        insert into app.bobwork_api_snapshots (resource, payload, source_url, observed_at)
-        values ($1, $2::jsonb, $3, $4::timestamptz)
-        on conflict (resource, observed_at) do nothing
-      `, [resource.resource, JSON.stringify(safeValue(resource.payload)), resource.sourceUrl, resource.observedAt]);
-    }
-    await sqlQuery(`
-      update app.bobwork_connections
-      set status = 'connected', last_sync_at = $1::timestamptz, last_error_code = null, updated_at = clock_timestamp()
-      where singleton
-    `, [result.observedAt]);
-    return { claimed: true, records: records.length, observedAt: result.observedAt, sourceUrl: result.sourceUrl, resources: ["mailboxes", ...extraResources.map((item) => item.resource)] };
+      return {email,ref:scalarField(record,"id","accountId","account_id","mailboxId","mailbox_id","email"),
+        connected,state:warmupState,metrics:safeValue(record)};
+    });
+    const [saved] = await sqlTransaction([{
+      text:`insert into app.bobwork_snapshots
+        (account_id,remote_account_ref,connected,warmup_state,metrics,anomalies,observed_at)
+        select a.id,x.ref,x.connected,x.state,x.metrics,'[]'::jsonb,$2::timestamptz
+        from jsonb_to_recordset($1::jsonb) x(email text,ref text,connected boolean,state text,metrics jsonb)
+        join app.gmail_accounts a on lower(a.email)=lower(x.email)
+        where a.deleted_at is null and a.role<>'test_inbox' and a.delivery_mode='bobwork'
+        returning account_id`,
+      params:[JSON.stringify(payload),result.observedAt]
+    }, ...extraResources.map(resource=>({
+      text:`insert into app.bobwork_api_snapshots (resource, payload, source_url, observed_at)
+        values ($1,$2::jsonb,$3,$4::timestamptz) on conflict (resource, observed_at) do nothing`,
+      params:[resource.resource,JSON.stringify(safeValue(resource.payload)),resource.sourceUrl,resource.observedAt]
+    })),{
+      text:`update app.bobwork_connections
+        set status='connected',last_sync_at=$1::timestamptz,last_error_code=null,updated_at=clock_timestamp()
+        where singleton`,params:[result.observedAt]
+    }]);
+    return { claimed: true, records: saved.length, observedAt: result.observedAt, sourceUrl: result.sourceUrl, resources: ["mailboxes", ...extraResources.map((item) => item.resource)] };
   } catch (error) {
     if (claimed) {
       const code = String((error as { code?: unknown }).code ?? (error as Error).name ?? "bobwork_sync_failed").slice(0, 120);

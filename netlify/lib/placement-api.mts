@@ -26,20 +26,27 @@ const conflicts: Record<string, string> = {
 
 export async function placementDashboard(request: Request): Promise<Response> {
   const period = Number(new URL(request.url).searchParams.get("days") ?? 30);
-  if (![7, 30, 90].includes(period)) throw new HttpError(400, "invalid_placement_period", "Choisis une période de 7, 30 ou 90 jours.");
+  if (![7, 30, 90, 180].includes(period)) throw new HttpError(400, "invalid_placement_period", "Choisis une période de 7, 30, 90 ou 180 jours.");
   const data = await sqlOne<{
     services: unknown[];
     summary: unknown[];
     tests: unknown[];
     cadence: unknown[];
+    readings: unknown[];
+    changes: unknown[];
   }>(`select
     (select coalesce(jsonb_agg(to_jsonb(s) order by priority),'[]') from agent_api.placement_services s) as services,
     (select coalesce(jsonb_agg(to_jsonb(r) order by account_id,service,mailbox_provider nulls first),'[]')
       from agent_api.placement_summary(clock_timestamp()-make_interval(days=>$1),clock_timestamp()) r) as summary,
-    (select coalesce(jsonb_agg(to_jsonb(c)-'position' order by requested_at desc,id desc),'[]') from
-      (select *,row_number() over(partition by account_id,service order by requested_at desc,id desc) as position
-       from agent_api.placement_checks where requested_at>=clock_timestamp()-interval '90 days') c
-      where c.position<=12) as tests,
+    (select coalesce(jsonb_agg(to_jsonb(c) order by requested_at desc,id desc),'[]') from
+      (select t.*,r.classified,r.spam from agent_api.placement_checks t
+       left join lateral (select count(*) filter(where outcome in ('inbox','spam','other')) as classified,
+         count(*) filter(where outcome='spam') as spam from agent_api.placement_observations where check_id=t.id) r on true
+       where coalesce(t.started_at,t.requested_at)>=now()-make_interval(days=>$1)) c) as tests,
+    (select coalesce(jsonb_agg(to_jsonb(r) order by day desc,source),'[]') from app.truly_daily r
+       where day>=(now() at time zone 'UTC')::date-$1::int) as readings,
+    (select coalesce(jsonb_agg(to_jsonb(h) order by changed_at desc),'[]') from app.delivery_mode_history h
+       where changed_at>=now()-make_interval(days=>$1)) as changes,
     (select coalesce(jsonb_agg(to_jsonb(c) order by account_id),'[]') from agent_api.placement_cadence c) as cadence`, [period]);
   return json({ ...data, enabled: envFlag("PLACEMENT_DIAGNOSTICS_ENABLED", true) });
 }

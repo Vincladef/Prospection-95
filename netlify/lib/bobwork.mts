@@ -34,6 +34,7 @@ async function fetchResource(resource: "mailboxes" | "stats" | "domains"): Promi
 }> {
   const endpoint = new URL(`${BOBWORK_API_BASE_URL}/${resource}`);
   const response = await fetch(endpoint, {
+    redirect: "error",
     headers: { accept: "application/json", authorization: `Bearer ${apiKey()}` },
     signal: AbortSignal.timeout(15_000),
   });
@@ -71,4 +72,25 @@ export async function fetchBobworkResources(): Promise<Array<{
     return { resource, payload: result.body, sourceUrl: result.sourceUrl, observedAt: result.observedAt };
   }));
   return results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+}
+
+// A successful POST alone does not establish that this mailbox is paused.
+export async function pauseBobwork(email: string): Promise<boolean> {
+  const state = async () => {
+    const { records } = await fetchBobworkAccounts();
+    const matches = records.filter((row): row is Record<string, unknown> =>
+      !!row && typeof row === "object" && "email" in row && typeof row.email === "string"
+      && row.email.toLowerCase() === email.toLowerCase());
+    if (matches.length !== 1) return null;
+    const row = matches[0];
+    return row.warmup_state ?? row.warmupStatus ?? row.status;
+  };
+  const existing = await state();
+  if (existing === "paused" || existing === "inactive") return true;
+  if (existing !== "active") return false;
+  const response = await fetch(`${BOBWORK_API_BASE_URL}/mailboxes/${encodeURIComponent(email)}/pause`, {
+    method: "POST", redirect: "error", headers: { authorization: `Bearer ${apiKey()}` },
+    signal: AbortSignal.timeout(8000),
+  });
+  return response.ok && await state() === "paused";
 }

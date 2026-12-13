@@ -4,7 +4,8 @@ import type { AppSettings, DeliverabilityProvider, GmailAccount, ImportPreview, 
 import { InstructionAttachments } from "./InstructionAttachments";
 import { PlacementPanel } from "./PlacementPanel";
 import { BlacklistTable } from "./BlacklistTable";
-import { BobworkHistoryChart } from "./BobworkHistoryChart";
+import { DeliverySetup, deliveryError, initialDelivery, statusLabels, type DeliveryDraft } from "./DeliverySetup";
+import { modeLabels } from "../lib/delivery-mode";
 
 type SettingsTab = "instructions" | "accounts" | "deliverability" | "prospects";
 
@@ -18,7 +19,7 @@ interface SettingsViewProps {
 }
 
 interface GmailEditorDraft {
-  bobworkSetupConfirmed: boolean;
+  delivery:DeliveryDraft;
   email: string;
   displayName: string;
   role: GmailAccount["role"];
@@ -36,13 +37,13 @@ interface GmailEditorDraft {
 const gmailSetupSteps = [
   ["✉", "Connexion Gmail"],
   ["⚙", "Limites d’envoi"],
-  ["♨", "Warm-up BobWork"],
+  ["♨", "Délivrabilité"],
   ["✓", "Vérification finale"],
 ] as const;
 
 function gmailEditorDraft(account?: GmailAccount | null): GmailEditorDraft {
   return {
-    bobworkSetupConfirmed: account?.bobworkSetupConfirmed ?? false,
+    delivery: initialDelivery(account),
     email: account?.email ?? "",
     displayName: account?.displayName ?? "",
     role: account?.role ?? "sender",
@@ -103,7 +104,7 @@ function InstructionsPanel({ settings, attachments, onMutated }: { settings: App
   );
 }
 
-function GmailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability }: { accounts: GmailAccount[]; vaultConfigured: boolean; onMutated: () => Promise<void>; onOpenDeliverability: () => void }) {
+function GmailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability }: { accounts: GmailAccount[]; vaultConfigured: boolean; onMutated: () => Promise<void>; onOpenDeliverability: (id?:string) => void }) {
   const [editorId, setEditorId] = useState<string | null>(null);
   const [editorStep, setEditorStep] = useState(0);
   const [editorDraft, setEditorDraft] = useState<GmailEditorDraft | null>(null);
@@ -114,9 +115,9 @@ function GmailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability
   const [verifiedFlashId, setVerifiedFlashId] = useState<string | null>(null);
   const editing = editorId && editorId !== "new" ? accounts.find((account) => account.id === editorId) ?? null : null;
 
-  function openEditor(account?: GmailAccount) {
+  function openEditor(account?: GmailAccount, step = 0) {
     setEditorId(account?.id ?? "new");
-    setEditorStep(0);
+    setEditorStep(step);
     setEditorDraft(gmailEditorDraft(account));
     setMessage(null);
   }
@@ -140,6 +141,10 @@ function GmailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability
         setMessage("Indique le mot de passe d’application Google de ce compte.");
         return false;
       }
+    }
+    if (step === 2 && editorDraft.role!=="test_inbox") {
+      const error=deliveryError(editorDraft.delivery, editing);
+      if(error){setMessageTone("error");setMessage(error);return false;}
     }
     if (step === 1) {
       const dailyLimit = Number(editorDraft.dailyLimit);
@@ -171,12 +176,18 @@ function GmailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability
   }
 
   async function save() {
-    if (!editorDraft || !validateEditorStep(0) || !validateEditorStep(1)) return;
+    if (!editorDraft || !validateEditorStep(0) || !validateEditorStep(1) || !validateEditorStep(2)) return;
     setMessage(null);
     setEditorSaving(true);
     try {
+      const delivery=editorDraft.delivery;
+      const mode=editorDraft.role==="test_inbox"?"off":delivery.mode;
       await api.saveGmailAccount({
-        bobworkSetupConfirmed: editorDraft.bobworkSetupConfirmed,
+        deliveryMode: mode,
+        stopped: delivery.stopped,
+        removeTrulyKey: delivery.removeKey,
+        ...(mode==="trulyinbox" && delivery.key?{truly:{workspace:delivery.workspace,key:delivery.key}}:{}),
+        bobworkSetupConfirmed: delivery.stopped==="bobwork"?false:delivery.bobworkSetupConfirmed,
         email: editorDraft.email.trim().toLowerCase(),
         displayName: editorDraft.displayName.trim(),
         role: editorDraft.role,
@@ -273,7 +284,7 @@ function GmailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability
       const result = await api.syncBobwork();
       await onMutated();
       setMessageTone("success");
-      setMessage(`✓ BobWork connecté : ${result.records} boîte(s) et ${result.resources.filter((item) => item !== "mailboxes").length} ressource(s) complémentaire(s) lues.`);
+      setMessage(!result.records?"Aucune boîte BobWork correspondante. Vérifie la connexion chez BobWork.":`✓ BobWork connecté · ${result.records} boîte(s) et ${result.resources.filter((item) => item !== "mailboxes").length} ressource(s) complémentaire(s) lues.`);
     } catch (error) {
       setMessageTone("error");
       setMessage(error instanceof Error ? error.message : "Synchronisation BobWork impossible");
@@ -332,7 +343,7 @@ function GmailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability
               {gmailSetupSteps.map(([glyph, label], index) => (
                 <button type="button" className={`v15-step ${editorStep === index ? "active" : ""}`} onClick={() => goToEditorStep(index)} key={label}>
                   <span className="v15-step-icon">{glyph}</span>
-                  <span><b>{index + 1}. {label}</b><small>{index === 0 ? (editorConnectionReady ? "✓ Préparée" : "À compléter") : index === 1 ? (editorLimitsReady ? "✓ Préparées" : "À compléter") : "Récapitulatif"}</small></span>
+                  <span><b>{index + 1}. {label}</b><small>{index === 0 ? (editorConnectionReady ? "✓ Préparée" : "À compléter") : index === 1 ? (editorLimitsReady ? "✓ Préparées" : "À compléter") : index === 2 ? modeLabels[editorDraft.role==="test_inbox"?"off":editorDraft.delivery.mode] : "Récapitulatif"}</small></span>
                 </button>
               ))}
             </aside>
@@ -368,20 +379,17 @@ function GmailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability
                 </div>
               </> : null}
 
-              {editorStep === 2 ? <>
-                <div className="v15-copy"><h3>Connecter la boîte à BobWork</h3><p>Ouvre BobWork, connecte <strong>{editorDraft.email}</strong> pour le warm-up, puis reviens ici cocher la case.</p></div>
-                <div className="v15-form">
-                  <a className="win-button primary" href="https://emailwarmup.bobwork.ai/app" target="_blank" rel="noopener noreferrer">Ouvrir le dashboard BobWork ↗</a>
-                  <label className="v15-check"><input type="checkbox" checked={editorDraft.bobworkSetupConfirmed} onChange={event => { const checked=event.target.checked; setEditorDraft(current => current && ({...current,bobworkSetupConfirmed:checked})); }} /><span><b>Oui, j’ai connecté cette boîte mail à BobWork</b><small>Tu peux aussi terminer cette connexion plus tard depuis la configuration du compte.</small></span></label>
-                </div>
-              </> : null}
+              {editorStep === 2 ? <DeliverySetup account={editing} email={editorDraft.email} receiver={editorDraft.role==="test_inbox"}
+                value={editorDraft.delivery} onChange={delivery=>setEditorDraft(current=>current&&({...current,delivery}))}/> : null}
 
               {editorStep === 3 ? <>
                 <div className="v15-copy"><h3>Récapitulatif du compte</h3><p>Vérifie les réglages avant de les enregistrer. Le mot de passe d’application ne sera jamais affiché après cette étape.</p></div>
                 <div className="v15-finalrows">
                   <div className="v15-finalrow"><div><strong>Connexion Gmail</strong><small>{editorDraft.email} · {editorDraft.role === "sender" ? "Expéditeur" : editorDraft.role === "primary" ? "Gmail principal" : "Boîte réceptrice"}</small></div><div className="v15-finalright"><span className={`v15-smallstate ${editorConnectionReady ? "configured" : "pending"}`}>{editorConnectionReady ? "Préparée" : "À compléter"}</span><button className="v15-steplink" type="button" onClick={() => setEditorStep(0)}>Modifier</button></div></div>
                   <div className="v15-finalrow"><div><strong>Limites d’envoi</strong><small>{editorDraft.dailyLimit} emails/jour · {editorDraft.sendStart}–{editorDraft.sendEnd} · {editorDraft.timezone}</small></div><div className="v15-finalright"><span className={`v15-smallstate ${editorLimitsReady ? "configured" : "pending"}`}>{editorLimitsReady ? "Préparées" : "À compléter"}</span><button className="v15-steplink" type="button" onClick={() => setEditorStep(1)}>Modifier</button></div></div>
-                  <div className="v15-finalrow"><div><strong>Warm-up BobWork</strong><small>{editorDraft.bobworkSetupConfirmed ? "Connexion confirmée par tes soins" : "Connexion non confirmée ici"}</small></div><div className="v15-finalright"><span className={`v15-smallstate ${editorDraft.bobworkSetupConfirmed ? "configured" : "pending"}`}>{editorDraft.bobworkSetupConfirmed ? "Confirmée" : "À confirmer"}</span><button className="v15-steplink" type="button" onClick={() => setEditorStep(2)}>Modifier</button></div></div>
+                  <div className="v15-finalrow"><div><strong>Délivrabilité</strong><small>{modeLabels[editorDraft.role==="test_inbox"?"off":editorDraft.delivery.mode]}</small>
+                    {editorDraft.delivery.mode==="bobwork" && editorDraft.delivery.bobworkSetupConfirmed?<small>Connexion confirmée par tes soins</small>:null}</div>
+                    <button className="v15-steplink" type="button" onClick={()=>setEditorStep(2)}>Modifier</button></div>
                   <div className="v15-finalrow"><div><strong>Jours autorisés</strong><small>{editorDraft.sendDays.map((day) => ["", "Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"][day]).join(", ")}</small></div><span className="v15-smallstate configured">Configurés</span></div>
                 </div>
                 <div className="v16-compact-info"><strong>Enregistrement sécurisé.</strong> La connexion sera testable immédiatement depuis la fiche du compte.</div>
@@ -395,6 +403,7 @@ function GmailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability
       {!editorId ? <div className="account-list v16-account-list">
         {accounts.map((account) => {
           const state = accountState(account);
+          const mode=account.deliveryMode??"email_spam_tester";
           const score = account.deliverabilityScore ?? account.lastScoredDeliverability?.score ?? null;
           const historical = account.deliverabilityScore == null && score !== null;
           const scoreAt = historical ? account.lastScoredDeliverability?.at : account.deliverabilityAssessedAt;
@@ -405,31 +414,34 @@ function GmailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability
                 <div className="sender-identity">
                   <strong>{account.email}</strong>
                   <div className="v14-account-summary"><span className={`v14-tag ${state.className}`}>{state.label}</span><small>{roleLabel(account)}</small></div>
+                  {account.role!=="test_inbox"?<button type="button" className="v15-steplink delivery-link" onClick={()=>openEditor(account,2)}>{modeLabels[mode]} · Modifier</button>:null}
+                  {account.stopPending?<small>Arrêt à confirmer · {modeLabels[account.stopPending]}</small>:null}
                   <div className="v42-account-quota"><strong>{account.dailyLimit} emails/jour max.</strong><small>{scheduleLabel(account)}</small><small>Budget appliqué : {account.effectiveDailyLimit ?? account.dailyLimit} emails/jour</small></div>
                 </div>
                 <div className="v19-overview">
                   <div className="v19-score-label">Indice de délivrabilité</div>
                   <strong className={`v19-score ${score === null ? "unknown" : "has-score"}`}>{score === null ? (account.deliverabilityDecisions?.length?"Non chiffré":"Non évalué") : `${score}/100`}</strong>
-                  <small>{historical?"Dernier indice chiffré · historique":score === null ? (account.deliverabilityDecisions?.length?"Dernière analyse sans indice chiffré":account.bobworkObservedAt || account.verifierResults.length ? "Mesures disponibles · indice non estimé" : "Aucune mesure disponible") : "Estimation IA · données réelles"}</small>
+                  <small>{historical?"Dernier indice chiffré · historique":score === null ? (account.deliverabilityDecisions?.length?"Dernière analyse sans indice chiffré":"Aucun indice IA disponible") : "Estimation IA · données réelles"}</small>
                   {scoreAt ? <small>{score===null?"Analyse":"Indice"} du {new Date(scoreAt).toLocaleString("fr-FR",{timeZone:"Europe/Paris"})}</small> : null}
                   {historical?<small>Dernières décisions sans nouvelle note.</small>:null}
-                  {account.bobworkSpamRate7d!=null?<small>Spam BobWork (7 j) : {account.bobworkSpamRate7d.toLocaleString("fr-FR")}%</small>:null}
+                  {mode==="bobwork" && account.bobworkSpamRate7d!=null?<small>Spam BobWork (7 j) : {account.bobworkSpamRate7d.toLocaleString("fr-FR")}%</small>:null}
                 </div>
                 <div className="v16-account-actions">
                   {!account.hasCredential ? <button className="win-button primary" type="button" onClick={() => openEditor(account)}>Terminer la configuration</button> : null}
-                  <details className="v16-more"><summary title="Autres actions" aria-label="Autres actions">⋯</summary><div><button className="win-button" type="button" onClick={() => openEditor(account)}>Modifier</button><button className="win-button danger" type="button" onClick={async () => { if (!window.confirm(`Supprimer ${account.email} ?`)) return; await api.deleteGmailAccount(account.id); await onMutated(); }}>Supprimer</button></div></details>
+                  <details className="v16-more"><summary title="Autres actions" aria-label="Autres actions">⋯</summary><div><button className="win-button" type="button" onClick={() => openEditor(account)}>Modifier</button><button className="win-button danger" type="button" onClick={async () => { if (!window.confirm(`Supprimer ${account.email} ? Pense à arrêter tout préchauffage chez le fournisseur.`)) return; await api.deleteGmailAccount(account.id); await onMutated(); }}>Supprimer</button></div></details>
                 </div>
               </div>
               <details className="v19-account-details">
-                <summary>Détails de délivrabilité <span>({account.bobworkObservedAt ? "mesures BobWork disponibles" : "aucune mesure enregistrée"})</span></summary>
+                <summary>Détails de délivrabilité <span>({modeLabels[mode]})</span></summary>
                 <div className="v19-details-body v20-details-body">
-                  <BobworkHistoryChart points={account.bobworkHistory??[]} accountEmail={account.email}/>
+                  <button type="button" className="win-button" onClick={()=>onOpenDeliverability(account.id)}>Historique des mesures ↗</button>
                   <div><b>Coffre privé</b><span>{account.hasCredential ? "Clé enregistrée" : "À configurer"}</span></div>
                   <div><b>SMTP</b><span className={account.smtpVerifiedAt ? "verified-value" : ""}>{account.smtpVerifiedAt ? `✓ Vérifié ${new Date(account.smtpVerifiedAt).toLocaleDateString("fr-FR")}` : "Non vérifié"}</span></div>
                   <div><b>IMAP</b><span className={account.imapVerifiedAt ? "verified-value" : ""}>{account.imapVerifiedAt ? `✓ Vérifié ${new Date(account.imapVerifiedAt).toLocaleDateString("fr-FR")}` : "Non vérifié"}</span></div>
-                  <div><b>Warm-up BobWork</b><span>{warmupLabel(account)}</span></div>
+                  {mode==="trulyinbox"?<div><b>TrulyInbox</b><span>{account.trulyLinked?(account.trulyError?"Synchronisation à vérifier":statusLabels[account.trulyStatus??"unknown"]):"Suivi manuel"}</span></div>:null}
+                  {mode==="bobwork"?<><div><b>Warm-up BobWork</b><span>{warmupLabel(account)}</span></div>
                   <div><b>Taux spam sur 7 jours</b><span>{account.bobworkSpamRate7d === null ? "Non mesuré" : `${account.bobworkSpamRate7d}%`}</span></div>
-                  <div><b>Dernier contrôle</b><span>{account.bobworkObservedAt ? new Date(account.bobworkObservedAt).toLocaleString("fr-FR") : account.lastSyncAt ? new Date(account.lastSyncAt).toLocaleString("fr-FR") : "Aucune date enregistrée"}</span></div>
+                  <div><b>Dernier contrôle</b><span>{account.bobworkObservedAt ? new Date(account.bobworkObservedAt).toLocaleString("fr-FR") : account.lastSyncAt ? new Date(account.lastSyncAt).toLocaleString("fr-FR") : "Aucune date enregistrée"}</span></div></>:null}
                   <section className="verifier-results"><strong>Décisions de délivrabilité</strong>{account.deliverabilityDecisions?.length ? account.deliverabilityDecisions.map((decision,index) => <article className="reply-thread-message" key={decision.id}><b>{index===0 ? "Décision actuelle · " : ""}{{maintain:"Maintenir",reduce:"Réduire",suspend:"Suspendre",increase:"Augmenter progressivement"}[decision.action] || decision.action} · {decision.limit} emails/jour</b><small>{new Date(decision.at).toLocaleString("fr-FR",{timeZone:"Europe/Paris"})}{decision.score == null ? " · indice non évalué" : ` · estimation ${decision.score}/100`}</small><p>{decision.rationale}</p><small>Sources : {decision.evidence.map(e => e.kind === "bobwork" ? "BobWork" : e.kind === "diagnostic" ? "Test externe" : "SMTP").filter((s,i,a) => a.indexOf(s)===i).join(", ") || "Aucune observation disponible"}</small></article>) : <p>Aucune décision IA enregistrée. Le plafond utilisateur reste appliqué.</p>}</section>
                   <section className="verifier-results"><strong>Résultats des vérificateurs</strong>{account.verifierResults.length ? <div>{account.verifierResults.map((result, index) => <span className={`verifier-result ${result.status || result.overallState}`} key={`${result.provider}-${result.dimension}-${index}`}><b>{result.provider}</b><em>{result.dimension || result.overallState}</em><small>{result.status || result.overallState}{result.value ? ` · ${result.value}` : ""}</small></span>)}</div> : <p>Aucun résultat réel enregistré pour cette adresse. Les prochains diagnostics apparaîtront ici.</p>}</section>
                   <button className="win-button gmail-connection-test" type="button" disabled={busyId === account.id || !account.hasCredential} onClick={() => void test(account.id)}>{busyId === account.id ? "Vérification…" : "Tester maintenant SMTP / IMAP"}</button>
@@ -438,7 +450,7 @@ function GmailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability
                     <button className="win-button primary" disabled={busyId === account.id || !account.hasCredential}>{busyId === account.id ? "Envoi…" : "Envoyer le test"}</button>
                     <small>Envoi diagnostic unique, indépendant des campagnes.</small>
                   </form>
-                  <button className="win-button" type="button" disabled={busyId === "bobwork"} onClick={() => void syncBobwork()}>{busyId === "bobwork" ? "Synchronisation…" : "Actualiser les mesures BobWork"}</button>
+                  {mode==="bobwork"?<button className="win-button" type="button" disabled={busyId === "bobwork"} onClick={() => void syncBobwork()}>{busyId === "bobwork" ? "Synchronisation…" : "Actualiser les mesures BobWork"}</button>:null}
                 </div>
               </details>
             </article>
@@ -446,12 +458,12 @@ function GmailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability
         })}
         {!accounts.length ? <div className="v53-sender-empty">Aucune adresse. Ajoute un compte pour commencer.</div> : null}
       </div> : null}
-      {!editorId ? <div className="v53-settings-crosslink"><span>Les boîtes réceptrices et les vérificateurs sont gérés pour toute l’application.</span><button className="win-button" onClick={onOpenDeliverability}>Ouvrir Tests &amp; réception ↗</button></div> : null}
+      {!editorId ? <div className="v53-settings-crosslink"><span>Les boîtes réceptrices et les vérificateurs sont gérés pour toute l’application.</span><button className="win-button" onClick={()=>onOpenDeliverability()}>Ouvrir Tests &amp; réception ↗</button></div> : null}
     </div>
   );
 }
 
-function DeliverabilityPanel({ providers, accounts, onMutated }: { providers: DeliverabilityProvider[]; accounts: GmailAccount[]; onMutated: () => Promise<void> }) {
+function DeliverabilityPanel({ providers, accounts, onMutated, initialAccount }: { initialAccount?:string; providers: DeliverabilityProvider[]; accounts: GmailAccount[]; onMutated: () => Promise<void> }) {
   const [providerForm, setProviderForm] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [providerBusyId, setProviderBusyId] = useState<string | null>(null);
@@ -494,7 +506,7 @@ function DeliverabilityPanel({ providers, accounts, onMutated }: { providers: De
     <div className="settings-panel">
       <div className="panel-heading"><div><h2>Tests de délivrabilité &amp; boîtes réceptrices</h2><p>Infrastructure commune à tous les comptes Gmail expéditeurs. Les résultats restent individuels pour chaque adresse d’envoi.</p></div><span className="panel-stamp">PARAMÈTRES GLOBAUX</span></div>
       {message ? <div className="win-alert info" role="status">{message}</div> : null}
-      <PlacementPanel accounts={accounts} />
+      <PlacementPanel accounts={accounts} initialAccount={initialAccount} />
       <div className="deliverability-grid receivers-only">
         <fieldset className="win-group">
           <legend>Boîtes réceptrices</legend>
@@ -610,6 +622,7 @@ const tabs: Array<{ id: SettingsTab; label: string }> = [
 ];
 
 export function SettingsView({ settings, accounts, providers, attachments, prospects, onMutated }: SettingsViewProps) {
+  const [initialAccount,setInitialAccount]=useState<string>();
   const [tab, setTab] = useState<SettingsTab>("accounts");
   return (
     <section className="view-stack" aria-labelledby="settings-title">
@@ -618,8 +631,8 @@ export function SettingsView({ settings, accounts, providers, attachments, prosp
         <nav className="settings-tabs" aria-label="Sections des paramètres">{tabs.map((item) => <button key={item.id} className={`settings-tab ${tab === item.id ? "active" : ""}`} onClick={() => setTab(item.id)}>{item.label}</button>)}</nav>
         <div className="settings-body">
           {tab === "instructions" ? <InstructionsPanel settings={settings} attachments={attachments} onMutated={onMutated} /> : null}
-          {tab === "accounts" ? <GmailPanel accounts={accounts} vaultConfigured={settings.vaultConfigured} onMutated={onMutated} onOpenDeliverability={() => setTab("deliverability")} /> : null}
-          {tab === "deliverability" ? <DeliverabilityPanel providers={providers} accounts={accounts} onMutated={onMutated} /> : null}
+          {tab === "accounts" ? <GmailPanel accounts={accounts} vaultConfigured={settings.vaultConfigured} onMutated={onMutated} onOpenDeliverability={id=>{setInitialAccount(id);setTab("deliverability");}} /> : null}
+          {tab === "deliverability" ? <DeliverabilityPanel initialAccount={initialAccount} providers={providers} accounts={accounts} onMutated={onMutated} /> : null}
           {tab === "prospects" ? <ProspectsPanel prospects={prospects} onMutated={onMutated} /> : null}
         </div>
       </div>

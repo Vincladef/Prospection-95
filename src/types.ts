@@ -1,3 +1,4 @@
+import type { DeliveryMode, Warmup } from "./lib/delivery-mode";
 export type MessageStatus =
   | "draft"
   | "prepared"
@@ -136,6 +137,12 @@ export interface Prospect {
 }
 
 export interface GmailAccount {
+  deliveryMode?: DeliveryMode;
+  stopPending?: Warmup|null;
+  trulyLinked?: boolean;
+  trulyStatus?: string|null;
+  trulyError?: string|null;
+  trulyAt?: string|null;
   id: string;
   email: string;
   displayName: string | null;
@@ -387,6 +394,9 @@ export interface PlacementSummary {
 }
 
 export interface PlacementCheck {
+  spam?: number;
+  classified?: number;
+  started_at?: string|null;
   id: string;
   account_id: string;
   service: string;
@@ -398,7 +408,18 @@ export interface PlacementCheck {
   error_code: string | null;
 }
 
+export interface TrulyReading {
+  account_id:string;
+  day:string;
+  source:"manual"|"api";
+  sent:number;
+  spam:number;
+  delivered:number|null;
+  bounced:number|null;
+}
 export interface PlacementDashboard {
+  readings?: TrulyReading[];
+  changes?: {account_id:string;changed_at:string;mode:DeliveryMode;stop_pending:Warmup|null}[];
   enabled: boolean;
   services: PlacementService[];
   summary: PlacementSummary[];

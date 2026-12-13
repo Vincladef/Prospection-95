@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { getDeployStore } from "@netlify/blobs";
 
-const key = "next-placement-work";
-const maxIdleMs = 4 * 60 * 60_000;
+const defaultIdleMs = 4 * 60 * 60_000;
 
 interface WakeHint { until: number; revision: string }
 interface HintStore {
@@ -15,7 +14,7 @@ interface Cursor {
   condition?: { onlyIfNew: true } | { onlyIfMatch: string };
 }
 
-export function createPlacementWake(store: () => HintStore, now = Date.now) {
+export function createPlacementWake(store: () => HintStore, now = Date.now, key = "next-placement-work", maxIdleMs = defaultIdleMs) {
   const warn = () => console.warn("placement_wake_hint_unavailable");
   return {
     async read(): Promise<Cursor> {
@@ -51,8 +50,11 @@ export function createPlacementWake(store: () => HintStore, now = Date.now) {
   };
 }
 
-export const placementWake = createPlacementWake(() => getDeployStore({
+const hintStore = () => getDeployStore({
   name: "prospection95-worker-idle",
   consistency: "strong",
   region: "eu-central-1",
-}));
+});
+
+export const placementWake = createPlacementWake(hintStore);
+export const warmupWake = createPlacementWake(hintStore, Date.now, "next-warmup-read", 24 * 3600000);

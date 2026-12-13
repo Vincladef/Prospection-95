@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { modeLabels } from "../lib/delivery-mode";
+import { BobworkHistoryChart } from "./BobworkHistoryChart";
+import { DeliveryComparison } from "./DeliveryComparison";
+import { TrulyHistory } from "./TrulyHistory";
 import { api } from "../lib/api";
 import type { GmailAccount, PlacementCadence, PlacementDashboard } from "../types";
 
@@ -49,12 +53,12 @@ function CadenceControl({ cadence, disabled, save }: {
   </div>;
 }
 
-export function PlacementPanel({ accounts }: { accounts: GmailAccount[] }) {
+export function PlacementPanel({ accounts, initialAccount }: { accounts: GmailAccount[]; initialAccount?:string }) {
   const senders = accounts.filter(account => account.role !== "test_inbox");
   const eligible = senders.filter(account => account.hasCredential && account.status === "active" && !account.pausedAt);
-  const [accountId, setAccountId] = useState("");
+  const [accountId, setAccountId] = useState(initialAccount??"");
   const [serviceCode, setServiceCode] = useState("");
-  const [days, setDays] = useState<7 | 30 | 90>(30);
+  const [days, setDays] = useState<7 | 30 | 90 | 180>(30);
   const [data, setData] = useState<PlacementDashboard | null>(null);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -63,8 +67,12 @@ export function PlacementPanel({ accounts }: { accounts: GmailAccount[] }) {
   const [automaticConsent, setAutomaticConsent] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const pendingRequest = useRef<{ scope: string; key: string } | null>(null);
-  const service = data?.services.find(item => item.code === serviceCode) ?? data?.services[0];
+
   const sender = senders.find(account => account.id === accountId) ?? eligible[0] ?? senders[0];
+  const mode=sender?.deliveryMode??"email_spam_tester";
+  const source=serviceCode || (mode==="off"?"email_spam_tester":mode);
+  const service=data?.services.find(item=>item.code===source);
+  const changes=data?.changes?.filter(row=>row.account_id===sender?.id)??[];
   const canSend = eligible.some(account => account.id === sender?.id);
   const summary = data?.summary.filter(row => row.account_id === sender?.id && row.service === service?.code) ?? [];
   const tests = data?.tests.filter(row => row.account_id === sender?.id && row.service === service?.code) ?? [];
@@ -126,27 +134,34 @@ export function PlacementPanel({ accounts }: { accounts: GmailAccount[] }) {
   }
 
   return <section className="placement-panel" aria-labelledby="placement-title">
-    <h3 id="placement-title">Placement sur boîtes témoins</h3>
+    <h3 id="placement-title">Mesures de délivrabilité</h3>
     <div className="placement-toolbar">
       <label className="field"><span>Compte Gmail</span><select value={sender?.id ?? ""} onChange={event => {
-        setAccountId(event.target.value); setConsent(false); setMessage(null);
+        setAccountId(event.target.value); setServiceCode(""); setAutomaticConsent(false); setConsent(false); setMessage(null);
       }}>
         {!senders.length ? <option value="">Aucun compte</option> : null}
         {senders.map(account => <option key={account.id} value={account.id}>{account.email}</option>)}
       </select></label>
-      <label className="field"><span>Service</span><select value={service?.code ?? ""} onChange={event => {
+      <label className="field"><span>Historique du service</span><select value={source} onChange={event => {
         setServiceCode(event.target.value); setConsent(false); setAutomaticConsent(false); setMessage(null);
       }}>
-        {!data ? <option value="">Chargement…</option> : null}
+        {!data ? <option value="email_spam_tester">Chargement…</option> : null}
         {data?.services.map(item => <option key={item.code} value={item.code}>{item.name}</option>)}
+        <option value="bobwork">BobWork</option><option value="trulyinbox">TrulyInbox</option>
       </select></label>
-      <label className="field"><span>Période</span><select value={days} onChange={event => setDays(Number(event.target.value) as 7 | 30 | 90)}>
-        <option value={7}>7 jours</option><option value={30}>30 jours</option><option value={90}>90 jours</option>
+      <label className="field"><span>Période</span><select value={days} onChange={event => setDays(Number(event.target.value) as 7 | 30 | 90 | 180)}>
+        <option value={7}>7 jours</option><option value={30}>30 jours</option><option value={90}>90 jours</option><option value={180}>180 jours</option>
       </select></label>
       <button className="win-button" type="button" disabled={loading} onClick={() => setRevision(value => value + 1)}>Actualiser</button>
     </div>
     {message ? <p className="win-alert info" role="status">{message}</p> : null}
-    {service ? <>
+    {sender?<p>Mode de cette adresse · <strong>{modeLabels[mode]}</strong>{sender.stopPending?` · Arrêt à confirmer chez ${modeLabels[sender.stopPending]}`:""}</p>:null}
+    {sender && data?<DeliveryComparison account={sender} data={data} days={days}/>:null}
+    {changes.length?<details><summary>Changements de mode</summary><ul>{changes.map(row=><li key={row.changed_at}>{time(row.changed_at)} · {modeLabels[row.mode]}{row.stop_pending?` · Arrêt à confirmer chez ${modeLabels[row.stop_pending]}`:""}</li>)}</ul></details>:null}
+    {sender && source==="trulyinbox"?<TrulyHistory key={sender.id} account={sender} rows={data?.readings?.filter(r=>r.account_id===sender.id)??[]} refresh={()=>setRevision(v=>v+1)}/>:null}
+    {sender && source==="bobwork"?<BobworkHistoryChart key={sender.id} points={sender.bobworkHistory??[]} accountEmail={sender.email} period={days}/>:null}
+    {sender && service && mode==="email_spam_tester" ? <>
+      <p>Boîtes témoins · Budget partagé de {service.daily_test_budget} tests par jour.</p>
       {service.create_blocked_until && Date.parse(service.create_blocked_until) > Date.now()
         ? <p>Réservation suspendue jusqu’au {time(service.create_blocked_until)}.</p> : null}
       {service.last_available_count !== null && service.last_available_at
@@ -158,7 +173,7 @@ export function PlacementPanel({ accounts }: { accounts: GmailAccount[] }) {
       <button className="win-button primary" type="button" disabled={busy || loading || !data?.enabled || !canSend || service.publishes_results && !consent}
         onClick={() => void queue()}>Planifier un test</button>
       <details className="placement-automation">
-        <summary>Tests récurrents · {service.automatic_enabled ? "autorisés" : "désactivés"}</summary>
+        <summary>Tests récurrents · {service.automatic_enabled ? "autorisés" : "désactivés"} · Réglage global</summary>
         {service.publishes_results && !service.automatic_enabled ? <label className="check-field">
           <input type="checkbox" checked={automaticConsent} onChange={event => setAutomaticConsent(event.target.checked)} />
           Autoriser cette publication pour les prochains tests techniques récurrents.
@@ -170,6 +185,7 @@ export function PlacementPanel({ accounts }: { accounts: GmailAccount[] }) {
       {cadence ? <CadenceControl key={`${cadence.account_id}:${cadence.owner_target}`} cadence={cadence}
         disabled={busy || loading} save={saveCadence} /> : null}
     </> : null}
+    {service ? <>
     {summary.length ? <>
       <div className="placement-table-scroll">
         <table className="placement-table">
@@ -188,9 +204,11 @@ export function PlacementPanel({ accounts }: { accounts: GmailAccount[] }) {
     {tests.length ? <details>
       <summary>Historique des tests</summary>
       <ul>{tests.map(test => <li key={test.id}>
-        <time dateTime={test.requested_at}>{time(test.requested_at)}</time> · {states[test.status] ?? test.status}
-        {test.error_code ? ` · ${test.error_code}` : ""}
+        <time dateTime={test.started_at??test.requested_at}>{time(test.started_at??test.requested_at)}</time> · {test.error_code==="placement_mode_changed"?"Annulé après changement de mode":states[test.status] ?? test.status}
+        {test.classified?` · ${test.spam} spam(s) sur ${test.classified} copies classées`:""}
+        {test.error_code && test.error_code!=="placement_mode_changed" ? ` · ${test.error_code}` : ""}
       </li>)}</ul>
     </details> : null}
+    </>:null}
   </section>;
 }

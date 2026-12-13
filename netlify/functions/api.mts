@@ -16,6 +16,7 @@ import { commitStagedImport, stageImport } from "../lib/import-store.mts";
 import { importPayloadSchema } from "../lib/importer.mts";
 import { readInstructionAttachment, removeInstructionAttachment, saveInstructionAttachment } from "../lib/instruction-attachments.mts";
 import { listMailbox,mailboxDetail,mailboxMutation } from "../lib/mailbox.mts";
+import { addTrulyReading, modeFields, pauseWarmup, prepareMode, type StoredMode, verifyTruly, wakeDelivery } from "../lib/delivery-mode.mts";
 import { placementDashboard, requestPlacement, setPlacementAutomation, setPlacementTarget } from "../lib/placement-api.mts";
 import { campaignVariantDefaults, materializeVariant, resolveVariantGroups } from "../../src/lib/variant-configuration";
 import type { SequenceContent } from "../../src/types";
@@ -577,6 +578,7 @@ async function revokeExclusion(id: string, identity: AdminIdentity, requestId: s
 }
 
 const gmailSchema = z.object({
+  ...modeFields,
   email: z.string().trim().email().max(320),
   displayName: z.string().trim().max(180).nullable().optional(),
   role: z.enum(["sender", "primary", "test_inbox"]),
@@ -600,36 +602,46 @@ function credentialKind(role: "sender" | "primary" | "test_inbox") {
 async function createGmailAccount(request: Request, identity: AdminIdentity, requestId: string): Promise<Response> {
   const value = await parseJson(request, gmailSchema.extend({ appPassword: z.string().min(8).max(500) }));
   const credential = await storeCredential({ kind: credentialKind(value.role), label: value.email, secret: value.appPassword });
+  let mode: Awaited<ReturnType<typeof prepareMode>> | undefined;
+  let committed = false;
   try {
+    mode = await prepareMode(value);
     const row = await sqlOne<{ id: string }>(
       `insert into app.gmail_accounts
         (email, display_name, role, credential_id, daily_limit, warmup_daily_limit,
-         send_days, send_start, send_end, timezone, randomize_send_times, progressive_ramp_enabled, bobwork_setup_confirmed)
-       values ($1, $2, $3, $4::uuid, $5, $6, $7::smallint[], $8::time, $9::time, $10, $11, $12, coalesce($13, false))
+         send_days, send_start, send_end, timezone, randomize_send_times, progressive_ramp_enabled, bobwork_setup_confirmed, delivery_mode, truly_credential_id)
+       values ($1, $2, $3, $4::uuid, $5, $6, $7::smallint[], $8::time, $9::time, $10, $11, $12, coalesce($13, false), $14, $15::uuid)
        returning id::text`,
       [value.email, value.displayName ?? null, value.role, credential.id, value.dailyLimit,
         value.warmupDailyLimit ?? null, value.sendDays, value.sendStart, value.sendEnd,
-        value.timezone, value.randomizeSendTimes, value.progressiveRampEnabled, value.bobworkSetupConfirmed ?? null],
+        value.timezone, value.randomizeSendTimes, value.progressiveRampEnabled, value.bobworkSetupConfirmed ?? null, mode.mode, mode.linked],
     );
     if (!row) throw new Error("account insert did not return a row");
-    await logMutation(identity, requestId, { action: "gmail_account_created", entityType: "gmail_account", entityId: row.id, after: { ...value, appPassword: "[redacted]" } });
+    committed = true;
+    await wakeDelivery(mode);
+    await logMutation(identity, requestId, { action: "gmail_account_created", entityType: "gmail_account", entityId: row.id, after: { ...value, truly: undefined, appPassword: "[redacted]" } });
     return json({ account: row }, 201);
   } catch (error) {
-    await retireCredential(credential.id).catch(() => undefined);
+    if (!committed) {
+      await retireCredential(credential.id).catch(() => undefined);
+      if (mode?.linked) await retireCredential(mode.linked).catch(() => undefined);
+    }
     throw error;
   }
 }
 
 async function updateGmailAccount(request: Request, id: string, identity: AdminIdentity, requestId: string): Promise<Response> {
   const value = await parseJson(request, gmailSchema.partial().extend({ version: version.optional() }));
-  const before = await sqlOne<{ credential_id: string | null; role: "sender" | "primary" | "test_inbox"; email: string }>(`select * from app.gmail_accounts where id = $1::uuid and deleted_at is null`, [id]);
+  const before = await sqlOne<StoredMode & { credential_id: string | null; role: "sender" | "primary" | "test_inbox" }>(`select * from app.gmail_accounts where id = $1::uuid and deleted_at is null`, [id]);
   if (!before) throw new HttpError(404, "gmail_account_not_found", "Compte Gmail introuvable.");
   let credentialId: string | null = null;
-  if (value.appPassword) {
-    const role = value.role ?? before.role;
-    credentialId = (await storeCredential({ kind: credentialKind(role), label: value.email ?? before.email, secret: value.appPassword })).id;
-  }
+  let committed = false;
+  const mode = await prepareMode(value,before);
   try {
+    if (value.appPassword) {
+      const role = value.role ?? before.role;
+      credentialId = (await storeCredential({ kind: credentialKind(role), label: value.email ?? before.email, secret: value.appPassword })).id;
+    }
     const row = await sqlOne<{ id: string; version: number }>(
       `update app.gmail_accounts set
          email = coalesce($2, email), display_name = coalesce($3, display_name),
@@ -640,28 +652,34 @@ async function updateGmailAccount(request: Request, id: string, identity: AdminI
          send_end = coalesce($10::time, send_end), timezone = coalesce($11, timezone),
          randomize_send_times = coalesce($12, randomize_send_times),
          progressive_ramp_enabled = coalesce($13, progressive_ramp_enabled),
-         bobwork_setup_confirmed = coalesce($16, bobwork_setup_confirmed), version = version + 1
+         bobwork_setup_confirmed = coalesce($16, bobwork_setup_confirmed), version = version + 1,
+         delivery_mode = $17, stop_pending = $18, truly_credential_id = $19::uuid
        where id = $1::uuid and deleted_at is null and ($14::bigint is null or version = $14)
        returning id::text, version::int`,
       [id, value.email ?? null, value.displayName ?? null, value.role ?? null, credentialId,
         value.dailyLimit ?? null, value.warmupDailyLimit ?? null, value.sendDays ?? null,
         value.sendStart ?? null, value.sendEnd ?? null, value.timezone ?? null,
-        value.randomizeSendTimes ?? null, value.progressiveRampEnabled ?? null, value.version ?? null,
-        Object.hasOwn(value, "warmupDailyLimit"), value.bobworkSetupConfirmed ?? null],
+        value.randomizeSendTimes ?? null, value.progressiveRampEnabled ?? null, value.version ?? before.version,
+        Object.hasOwn(value, "warmupDailyLimit"), value.bobworkSetupConfirmed ?? null, mode.mode, mode.pending, mode.linked],
     );
     if (!row) throw new HttpError(409, "version_conflict", "Le compte Gmail a été modifié ailleurs.");
+    committed = true;
+    await wakeDelivery(mode);
     if (credentialId && before.credential_id) await retireCredential(before.credential_id);
-    await logMutation(identity, requestId, { action: "gmail_account_updated", entityType: "gmail_account", entityId: id, before, after: { ...value, appPassword: value.appPassword ? "[redacted]" : undefined } });
+    await logMutation(identity, requestId, { action: "gmail_account_updated", entityType: "gmail_account", entityId: id, before, after: { ...value, truly: undefined, appPassword: value.appPassword ? "[redacted]" : undefined } });
     return json({ account: row });
   } catch (error) {
-    if (credentialId) await retireCredential(credentialId).catch(() => undefined);
+    if (!committed) {
+      if (credentialId) await retireCredential(credentialId).catch(() => undefined);
+      if (value.truly && mode.linked) await retireCredential(mode.linked).catch(() => undefined);
+    }
     throw error;
   }
 }
 
 async function deleteGmailAccount(id: string, identity: AdminIdentity, requestId: string): Promise<Response> {
   const row = await sqlOne<{ credential_id: string | null }>(
-    `update app.gmail_accounts set status = 'deleted', deleted_at = clock_timestamp(),
+    `update app.gmail_accounts set status = 'deleted', deleted_at = clock_timestamp(), delivery_mode = 'off', truly_credential_id = null,
        paused_at = coalesce(paused_at, clock_timestamp()), pause_source = coalesce(pause_source, 'manual'),
        pause_reason = coalesce(pause_reason, 'Compte supprimé'), version = version + 1
      where id = $1::uuid and deleted_at is null returning credential_id::text`, [id]);
@@ -1108,6 +1126,18 @@ async function privateRoute(request: Request, parts: string[], identity: AdminId
     return createExclusion(request, identity, requestId);
   }
   if (parts[0] === "exclusions" && parts.length === 2) { requireMethod(request, "DELETE"); return revokeExclusion(routeUuid(parts[1]), identity, requestId); }
+  if (parts[0] === "gmail-accounts" && parts.length === 3 && parts[2] === "pause-warmup") {
+    requireMethod(request, "POST");
+    const id=routeUuid(parts[1]);
+    const result=await pauseWarmup(request,id);
+    await logMutation(identity,requestId,{action:"warmup_pause_verified",entityType:"gmail_account",entityId:id});
+    return result;
+  }
+  if (parts[0] === "trulyinbox" && parts.length === 2) {
+    requireMethod(request, "POST");
+    if (parts[1] === "verify") return verifyTruly(request);
+    return addTrulyReading(request, routeUuid(parts[1]));
+  }
   if (parts[0] === "gmail-accounts" && parts.length === 1) { requireMethod(request, "POST"); return createGmailAccount(request, identity, requestId); }
   if (parts[0] === "gmail-accounts" && parts.length === 3 && parts[2] === "test") { requireMethod(request, "POST"); return testGmailAccount(routeUuid(parts[1]), identity, requestId); }
   if (parts[0] === "gmail-accounts" && parts.length === 3 && parts[2] === "test-send") { requireMethod(request, "POST"); return sendGmailTestEmail(request, routeUuid(parts[1]), identity, requestId); }

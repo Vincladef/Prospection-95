@@ -252,7 +252,8 @@ export async function loadDashboard(): Promise<Record<string, unknown>> {
       order by conv.campaign_id, conv.prospect_id, m.step, m.content_version desc, m.created_at desc, m.id desc
     `),
     sqlQuery(`
-      select ga.*, policy.effective_daily_limit, policy.decision_id, policy.score as ai_score, policy.rationale as ai_rationale, policy.action as ai_action, policy.decided_at, policy.ai_daily_limit,
+      select ga.*, tv.metadata->>'status' as truly_status, tv.last_verified_at as truly_at,
+             tv.verification_error_code as truly_error, policy.effective_daily_limit, policy.decision_id, policy.score as ai_score, policy.rationale as ai_rationale, policy.action as ai_action, policy.decided_at, policy.ai_daily_limit,
              decision_history.items as deliverability_decisions,
              last_scored.score as last_deliverability_score,last_scored.created_at as last_scored_at,
              bw_history.items as bobwork_history,
@@ -266,6 +267,7 @@ export async function loadDashboard(): Promise<Record<string, unknown>> {
              diagnostics.results as verifier_results,
              diagnostics.observed_at as verifier_observed_at
       from app.gmail_accounts ga
+      left join vault.credentials tv on tv.id=ga.truly_credential_id and tv.retired_at is null and tv.kind='trulyinbox'
       left join lateral (
         select b.connected, b.warmup_state, b.metrics, b.observed_at
         from app.bobwork_snapshots b
@@ -616,6 +618,12 @@ export async function loadDashboard(): Promise<Record<string, unknown>> {
       deliverabilityScore: nullableNumber(row.ai_score),
       deliverabilityAssessedAt: isoValue(row.decided_at),
       lastScoredDeliverability: row.last_deliverability_score==null?null:{score:nullableNumber(row.last_deliverability_score),at:isoValue(row.last_scored_at)},
+      deliveryMode: textValue(row.delivery_mode,"email_spam_tester"),
+      stopPending: nullableText(row.stop_pending),
+      trulyLinked: row.truly_credential_id != null,
+      trulyStatus: nullableText(row.truly_status),
+      trulyAt: isoValue(row.truly_at),
+      trulyError: nullableText(row.truly_error),
       bobworkHistory: bobworkHistory(row.bobwork_history),
       deliverabilityDecisions: Array.isArray(row.deliverability_decisions) ? row.deliverability_decisions : [],
       warmupDailyLimit: row.warmup_daily_limit == null ? null : numberValue(row.warmup_daily_limit),
