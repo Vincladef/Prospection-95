@@ -2235,8 +2235,16 @@ input[type="radio"] {
   }
 
   .v15-steps {
-    display: none;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 3px;
+    padding: 3px;
+    margin-bottom: 6px;
   }
+
+  .v15-step { justify-content: center; padding: 6px 2px; min-height: 44px; text-align: center; overflow-wrap: anywhere; }
+  .v15-step b { font-size: 11px; }
+  .v15-step small, .v15-step-icon { display: none; }
 
   .v16-mobile-progress {
     display: block;
@@ -6053,6 +6061,9 @@ body {
 .delivery-setup .v15-panel { display: grid; gap: 8px; min-width: 0; }
 .delivery-setup .v15-panel p { margin: 0; }
 .truly-shortcuts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.zimbra-creation { display: grid; min-width: 0; gap: 8px; border-block: 1px solid #bbb; padding-block: 10px; }
+.zimbra-creation summary { cursor: pointer; font-size: 11px; }
+.zimbra-creation .win-button { white-space: normal; }
 .truly-guide details { min-width: 0; }
 .truly-guide textarea, .truly-guide pre {
   width: 100%; padding: 8px; line-height: 1.5; font-size: 12px;

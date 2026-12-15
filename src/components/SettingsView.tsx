@@ -2,7 +2,7 @@ import { FormEvent, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import type { AppSettings, DeliverabilityProvider, MailAccount, ImportPreview, InstructionAttachment, Prospect } from "../types";
 import { InstructionAttachments } from "./InstructionAttachments";
-import { TrulySetup } from "./TrulySetup";
+import { TrulySetup, ZimbraCreation } from "./TrulySetup";
 import { DeliveryPanel } from "./DeliveryPanel";
 import { BlacklistTable } from "./BlacklistTable";
 import { reportStates } from "../lib/truly";
@@ -111,6 +111,7 @@ function InstructionsPanel({ settings, attachments, onMutated }: { settings: App
 function MailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability }: { accounts: MailAccount[]; vaultConfigured: boolean; onMutated: () => Promise<void>; onOpenDeliverability: (id?:string) => void }) {
   const [editorId, setEditorId] = useState<string | null>(null);
   const [editorVersion, setEditorVersion] = useState<number>();
+  const [limitsVisited, setLimitsVisited] = useState(false);
   const [editorStep, setEditorStep] = useState(0);
   const [editorDraft, setEditorDraft] = useState<MailEditorDraft | null>(null);
   const [editorSaving, setEditorSaving] = useState(false);
@@ -121,6 +122,7 @@ function MailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability 
   const editing = editorId && editorId !== "new" ? accounts.find((account) => account.id === editorId) ?? null : null;
 
   function openEditor(account?: MailAccount, step = 0) {
+    setLimitsVisited(!!account);
     setEditorVersion(account?.version);
     setEditorId(account?.id ?? "new");
     setEditorStep(step);
@@ -168,7 +170,8 @@ function MailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability 
   }
 
   function goToEditorStep(step: number) {
-    for (let i=0; i<step; i++) if (!validateEditorStep(i)) { setEditorStep(i); return; }
+    setMessage(null);
+    if (step === 1) setLimitsVisited(true);
     setEditorStep(step);
   }
 
@@ -301,7 +304,7 @@ function MailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability 
   const provider = mailProviders[editorDraft?.provider ?? "gmail"];
   const complete = [
     !!editorDraft && !stepError(0),
-    (!!editing || editorStep > 1) && !stepError(1),
+    limitsVisited && !stepError(1),
     editorDraft?.status === "active",
   ];
   const editorTitle = editing?.email || editorDraft?.email || "un nouveau compte";
@@ -312,7 +315,7 @@ function MailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability 
       {!vaultConfigured ? <div className="win-alert warning" role="alert">Le coffre privé Netlify n’est pas encore disponible. Rechargez la page pour relancer son initialisation automatique.</div> : null}
       {message ? <div className={`win-alert ${messageTone}`} role="status">{message}</div> : null}
       {editorId && editorDraft ? (
-        <form className="v15-shell v16-shell gmail-setup-shell" key={editorId} onSubmit={(event) => { event.preventDefault(); if (editorStep < mailSetupSteps.length - 1) goToEditorStep(editorStep + 1); else void save(); }}>
+        <form noValidate className="v15-shell v16-shell gmail-setup-shell" key={editorId} onSubmit={(event) => { event.preventDefault(); if (editorStep < mailSetupSteps.length - 1) goToEditorStep(editorStep + 1); else void save(); }}>
           <div className="v15-top">
             <button className="v12-back" type="button" onClick={closeEditor}>← Comptes mail</button>
             <div><h2>Configurer {editorTitle}</h2><p>Messagerie, limites d’envoi et suivi TrulyInbox.</p></div>
@@ -346,7 +349,8 @@ function MailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability 
                     {editorDraft.provider === "gmail" ? <>
                       <p>Crée un mot de passe d’application Google pour cette adresse.</p>
                       <a className="win-link" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">Ouvrir Google ↗</a>
-                    </> : <p>Utilise la boîte déjà créée chez OVHcloud et son mot de passe Zimbra. Vérifie que le domaine est configuré pour recevoir et envoyer des messages.</p>}
+                    </> : editing ? <p>Utilise le mot de passe de la boîte Zimbra chez OVHcloud.</p> :
+                      <ZimbraCreation email={editorDraft.email} displayName={editorDraft.displayName} />}
                     <p>SMTP · {provider.smtp} · 465<br/>IMAP · {provider.imap} · 993<br/>SSL/TLS · Identifiant commun aux deux services</p>
                     {editing ? <small>Pour conserver l’historique, ajoute un autre compte si l’adresse ou le fournisseur change.</small> : null}
                   </div>
@@ -403,7 +407,7 @@ function MailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability 
                 </div>
               </section> : null}
 
-              <div className="v16-actionbar v16-wizard-actions"><button className="win-button" type="button" onClick={() => editorStep ? setEditorStep(editorStep - 1) : closeEditor()}>{editorStep ? "← Précédent" : "Annuler"}</button><button className="win-button primary" type="submit" disabled={editorSaving}>{editorStep === mailSetupSteps.length - 1 ? (editorSaving ? "Enregistrement…" : editing ? "Enregistrer les modifications" : "Chiffrer et enregistrer") : "Continuer →"}</button></div>
+              <div className="v16-actionbar v16-wizard-actions"><button className="win-button" type="button" onClick={() => editorStep ? goToEditorStep(editorStep - 1) : closeEditor()}>{editorStep ? "← Précédent" : "Annuler"}</button><button className="win-button primary" type="submit" disabled={editorSaving}>{editorStep === mailSetupSteps.length - 1 ? (editorSaving ? "Enregistrement…" : editing ? "Enregistrer les modifications" : "Chiffrer et enregistrer") : "Continuer →"}</button></div>
             </section>
           </div>
         </form>

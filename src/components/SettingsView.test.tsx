@@ -227,7 +227,7 @@ it("switches from Gmail to OVH without carrying a Google password into the Zimbr
   fireEvent.change(screen.getByLabelText("Fournisseur"), { target: { value: "zimbra" } });
   expect(screen.queryByText("Gmail principal")).not.toBeInTheDocument();
   expect(screen.getByLabelText("Mot de passe Zimbra")).toHaveValue("");
-  expect(screen.getByText(/smtp.mail.ovh.net/)).toHaveTextContent("imap.mail.ovh.net");
+  expect(screen.getByText(/smtp.mail.ovh.net/, {selector:"p"})).toHaveTextContent("imap.mail.ovh.net");
   fireEvent.change(screen.getByLabelText("Adresse mail"), {target:{value:"contact@example.invalid"}});
   fireEvent.change(screen.getByLabelText("Mot de passe Zimbra"), {target:{value:"another demo password"}});
   fireEvent.click(screen.getByText("Continuer →"));
@@ -266,4 +266,37 @@ it("keeps the active account and separates rolling stats, duplicate days and rea
   expect(screen.getByText("150")).toBeInTheDocument();
   expect(screen.getByText("Email Spam Tester")).toBeInTheDocument();
   expect(screen.queryByText(/Kernel|Tester le placement|Clé API/)).not.toBeInTheDocument();
+});
+
+it("navigates with incomplete settings, preserves edits and checks the first invalid step only on save", () => {
+  apiMocks.saveMailAccount.mockClear();
+  render(<SettingsView settings={settings} accounts={[]} providers={[]} attachments={[]} prospects={[]} onMutated={vi.fn()} />);
+  fireEvent.click(screen.getByText("+ Ajouter un compte"));
+  fireEvent.click(screen.getByText("3. TrulyInbox"));
+  expect(screen.getByLabelText("Prompt pour Kernel")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("2. Limites d’envoi"));
+  fireEvent.change(screen.getByLabelText(/Plafond quotidien/), {target:{value:"-1"}});
+  fireEvent.click(screen.getByText("Continuer →"));
+  fireEvent.click(screen.getByText("Chiffrer et enregistrer"));
+  expect(screen.getByText("Indique une adresse mail valide.")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("2. Limites d’envoi"));
+  expect(screen.getByLabelText(/Plafond quotidien/)).toHaveValue(-1);
+  expect(apiMocks.saveMailAccount).not.toHaveBeenCalled();
+});
+
+it("prepares OVH and IONOS setup without ever copying a mailbox password", () => {
+  render(<SettingsView settings={settings} accounts={[]} providers={[]} attachments={[]} prospects={[]} onMutated={vi.fn()} />);
+  fireEvent.click(screen.getByText("+ Ajouter un compte"));
+  expect(screen.queryByText("Copier le prompt de création")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Fournisseur"), {target:{value:"zimbra"}});
+  fireEvent.change(screen.getByLabelText("Adresse mail"), {target:{value:"demo@example.invalid"}});
+  fireEvent.change(screen.getByLabelText("Nom d’expéditeur"), {target:{value:"Équipe démo"}});
+  fireEvent.change(screen.getByLabelText("Mot de passe Zimbra"), {target:{value:"secret-test"}});
+  const prompt = (screen.getByLabelText("Prompt pour Kernel") as HTMLTextAreaElement).value;
+  for (const part of ["OVH-cloud","IONOS","DMARC","demo_at_example.invalid","Équipe démo","accord explicite","TrulyInbox"]) expect(prompt).toContain(part);
+  expect(prompt).not.toContain("secret-test");
+  fireEvent.click(screen.getByText("3. TrulyInbox"));
+  expect((screen.getByLabelText("Prompt pour Kernel") as HTMLTextAreaElement).value).not.toContain("Vérifie les conditions d’utilisation");
+  fireEvent.click(screen.getByText("1. Messagerie"));
+  expect(screen.getByLabelText("Mot de passe Zimbra")).toHaveValue("secret-test");
 });
