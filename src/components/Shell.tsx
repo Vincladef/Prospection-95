@@ -74,7 +74,7 @@ export function Shell({
             className={`win-button stop-button stop-btn ${!hasActiveSender || emergencyStop ? "resume pause" : "stop"}`}
             onClick={hasActiveSender ? onEmergencyToggle : () => onPageChange("settings")}
           >
-            {!hasActiveSender ? "⚙ Configurer Gmail" : emergencyStop ? "▶ Autoriser les campagnes" : "Ⅱ Mettre en pause"}
+            {!hasActiveSender ? "⚙ Configurer la messagerie" : emergencyStop ? "▶ Autoriser les campagnes" : "Ⅱ Mettre en pause"}
           </button>
         </div>
       </header>
@@ -94,7 +94,7 @@ export function Shell({
 
       {hasActiveSender && emergencyStop ? (
         <div className="emergency-banner campaign-pause-banner" role="status">
-          <strong>Campagnes en pause.</strong> Les envois commerciaux sont suspendus ; les tests Gmail restent disponibles.
+          <strong>Campagnes en pause.</strong> Les envois commerciaux sont suspendus ; les tests de connexion restent disponibles.
           {emergencyReason ? <span> Motif : {emergencyReason}</span> : null}
         </div>
       ) : null}

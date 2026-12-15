@@ -31,7 +31,7 @@ describe("Shell outbound status", () => {
     expect(screen.getByText("○ AUCUN EXPÉDITEUR ACTIF")).toBeInTheDocument();
     expect(screen.queryByText("Campagnes en pause.")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "⚙ Configurer Gmail" }));
+    fireEvent.click(screen.getByRole("button", { name: "⚙ Configurer la messagerie" }));
     expect(onPageChange).toHaveBeenCalledWith("settings");
   });
 

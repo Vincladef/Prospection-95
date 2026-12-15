@@ -1,24 +1,14 @@
 import { createHash } from "node:crypto";
-import { lookup } from "node:dns/promises";
-import { ImapFlow, type SearchObject } from "imapflow";
+import type { ImapFlow, SearchObject } from "imapflow";
 import nodemailer from "nodemailer";
 import { simpleParser } from "mailparser";
-import { readCredential } from "./credentials.mts";
-import type { OutboundEmail } from "./gmail.mts";
+import { withMailboxClient, mailFolder } from "./mail-connection.mts";
+import type { OutboundEmail } from "./mail.mts";
 
 export function draftHash(body:string):string {return createHash("sha256").update(body.replace(/\r\n/g,"\n").trimEnd()).digest("hex");}
-export async function withMailboxClient<T>(email:string,credentialId:string,run:(client:ImapFlow)=>Promise<T>):Promise<T> {
- const credential=await readCredential(credentialId);
- if(!["gmail_sender","gmail_primary","test_inbox"].includes(credential.kind))throw new Error("gmail_credential_kind");
- const address=await lookup("imap.gmail.com",{family:4});
- const client=new ImapFlow({host:address.address,servername:"imap.gmail.com",port:993,secure:true,
-  auth:{user:email,pass:credential.secret.replace(/\s+/g,"")},logger:false,disableAutoIdle:true,
-  connectionTimeout:20000,greetingTimeout:15000,socketTimeout:30000});
- const timeout=setTimeout(()=>client.close(),45000);
- try {await client.connect();return await run(client);}finally{clearTimeout(timeout);client.close();}
-}
-export async function gmailThreadState(input:{email:string;credentialId:string;threadId:string|null;identifiers:string[];action?:"read"|"archive";value?:boolean}):Promise<{unread:boolean;archived:boolean;threadId:string|null}> {
- return withMailboxClient(input.email,input.credentialId,async client=>{
+export async function mailThreadState(input:{email:string;credentialId:string;threadId:string|null;identifiers:string[];action?:"read"|"archive";value?:boolean}):Promise<{unread:boolean;archived:boolean;threadId:string|null}> {
+ return withMailboxClient(input.email,input.credentialId,async (client,provider)=>{
+  if(provider==="zimbra") return zimbraThreadState(client,input);
   const all=(await client.list()).find(b=>b.specialUse==="\\All");
   if(!all)throw new Error("gmail_all_mailbox_not_found");
   const lock=await client.getMailboxLock(all.path,{readOnly:!input.action});
@@ -51,8 +41,8 @@ export async function gmailThreadState(input:{email:string;credentialId:string;t
 }
 
 export async function syncMailboxDraft(input:OutboundEmail & {mode:"observe"|"save";version:number;threadId:string;previousId:string|null;previousHash:string|null}):Promise<{messageId:string|null;hash:string|null;remoteBody?:string}> {
- return withMailboxClient(input.fromEmail,input.credentialId,async client=>{
-  const boxes=await client.list();const box=boxes.find(b=>b.specialUse==="\\Drafts");
+ return withMailboxClient(input.fromEmail,input.credentialId,async (client,provider)=>{
+  const boxes=await client.list();const box=mailFolder(boxes,"Drafts",provider);
   if(!box)throw new Error("gmail_drafts_mailbox_not_found");
   const lock=await client.getMailboxLock(box.path,{readOnly:input.mode==="observe"});
   try {
@@ -110,4 +100,51 @@ export async function syncMailboxDraft(input:OutboundEmail & {mode:"observe"|"sa
    return {messageId:input.text.trim()?messageId:null,hash:input.text.trim()?draftHash(input.text):null};
   }finally{lock.release();}
  });
+}
+
+// Zimbra has no Gmail thread IDs or labels. Match exact Message-IDs before
+// changing flags or moving anything (IMAP SEARCH HEADER is a substring search).
+async function zimbraThreadState(client: ImapFlow, input: Parameters<typeof mailThreadState>[0]) {
+  const boxes = await client.list();
+  const archive = mailFolder(boxes, "Archive", "zimbra")?.path;
+  if (input.action === "archive" && !archive) throw new Error("imap_archive_unavailable");
+  if (!input.identifiers.length) throw new Error("imap_thread_identity_missing");
+  let unread = false;
+  let inbox = false;
+  let found = false;
+  for (const path of archive ? ["INBOX", archive] : ["INBOX"]) {
+    const lock = await client.getMailboxLock(path, { readOnly: !input.action });
+    try {
+      const ids = await client.search({
+        or: input.identifiers.map(id => ({ header: { "Message-ID": id } })),
+        draft: false, deleted: false,
+      }, { uid: true });
+      if (!Array.isArray(ids)) throw new Error("imap_search_unconfirmed");
+      if (!ids.length) continue;
+      const matches: number[] = [];
+      let count = 0;
+      for await (const m of client.fetch(ids, { uid: true, flags: true, envelope: true }, { uid: true })) {
+        if (!m.flags || !m.envelope) throw new Error("imap_flags_missing");
+        count++;
+        if (!input.identifiers.includes(m.envelope.messageId ?? "")) continue;
+        matches.push(m.uid);
+        found = true;
+        unread ||= !m.flags.has("\\Seen");
+        inbox ||= path === "INBOX";
+      }
+      if (count !== ids.length) throw new Error("imap_snapshot_incomplete");
+      if (!matches.length) continue;
+      if (input.action === "read") {
+        const ok = input.value
+          ? await client.messageFlagsRemove(matches, ["\\Seen"], { uid: true })
+          : await client.messageFlagsAdd(matches, ["\\Seen"], { uid: true });
+        if (!ok) throw new Error("imap_flag_unconfirmed");
+      } else if (input.action === "archive" && (path === "INBOX") === input.value) {
+        if (!await client.messageMove(matches, input.value ? archive! : "INBOX", { uid: true }))
+          throw new Error("imap_move_unconfirmed");
+      }
+    } finally { lock.release(); }
+  }
+  if (input.action && !found) throw new Error("imap_thread_not_found");
+  return { unread, archived: !inbox, threadId: null };
 }

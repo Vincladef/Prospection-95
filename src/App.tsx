@@ -76,7 +76,7 @@ export default function App() {
       page={page}
       onPageChange={setPage}
       userEmail={session.data.user.email}
-      hasActiveSender={data.gmailAccounts.some((account) =>
+      hasActiveSender={data.mailAccounts.some((account) =>
         account.role === "sender" && account.hasCredential && account.status === "active"
       )}
       emergencyStop={data.settings.emergencyStop}
@@ -86,8 +86,8 @@ export default function App() {
       {error ? <div className="floating-error" role="alert">⚠ {error} <button onClick={() => void refresh()}>Réessayer</button></div> : null}
       {page === "messages" ? <MessagesView campaigns={data.campaigns} prospects={data.prospects} totals={data.totals} selectedProspectId={prospectToOpen} onOpenCampaign={(campaignId) => { setCampaignToOpen(campaignId); setPage("campaigns"); }} onMutated={refresh} /> : null}
       {page === "mailbox" ? <MailboxView campaigns={data.campaigns} onOpenCampaign={(id)=>{setCampaignToOpen(id);setPage("campaigns");}} onOpenProspect={(id)=>{setProspectToOpen(id);setPage("messages");}} /> : null}
-      {page === "campaigns" ? <CampaignsView campaigns={data.campaigns} folders={data.folders} accounts={data.gmailAccounts} experiments={data.experiments} attachments={data.attachments} prospects={data.prospects} totals={data.totals} selectedCampaignId={campaignToOpen} onOpenSettings={() => setPage("settings")} onMutated={refresh} /> : null}
-      {page === "settings" ? <SettingsView settings={data.settings} accounts={data.gmailAccounts} providers={data.providers} attachments={data.attachments} prospects={data.prospects} onMutated={refresh} /> : null}
+      {page === "campaigns" ? <CampaignsView campaigns={data.campaigns} folders={data.folders} accounts={data.mailAccounts} experiments={data.experiments} attachments={data.attachments} prospects={data.prospects} totals={data.totals} selectedCampaignId={campaignToOpen} onOpenSettings={() => setPage("settings")} onMutated={refresh} /> : null}
+      {page === "settings" ? <SettingsView settings={data.settings} accounts={data.mailAccounts} providers={data.providers} attachments={data.attachments} prospects={data.prospects} onMutated={refresh} /> : null}
     </Shell>
   );
 }

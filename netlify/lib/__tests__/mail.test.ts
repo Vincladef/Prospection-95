@@ -22,7 +22,7 @@ vi.mock("../auth.mts", () => ({
   isProductionOutboundEnabled: vi.fn(() => false),
 }));
 
-import { sendGmailDiagnostic, sendGmailMessage } from "../gmail.mts";
+import { sendMailDiagnostic, sendMailMessage } from "../mail.mts";
 
 describe("Gmail diagnostic send", () => {
   beforeEach(() => {
@@ -37,7 +37,7 @@ describe("Gmail diagnostic send", () => {
   });
 
   it("allows one explicit diagnostic while campaign outbound remains disabled", async () => {
-    await expect(sendGmailMessage({
+    await expect(sendMailMessage({
       fromEmail: "sender@gmail.com",
       credentialId: "credential-id",
       recipient: "prospect@example.com",
@@ -46,7 +46,7 @@ describe("Gmail diagnostic send", () => {
       messageId: "commercial-id",
     })).rejects.toMatchObject({ code: "outbound_disabled" });
 
-    const result = await sendGmailDiagnostic({
+    const result = await sendMailDiagnostic({
       email: "sender@gmail.com",
       credentialId: "credential-id",
       recipient: "test@example.com",

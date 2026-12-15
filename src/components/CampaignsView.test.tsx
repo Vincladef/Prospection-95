@@ -122,7 +122,7 @@ describe("CampaignsView V53", () => {
 
   it("defaults replies to a Gmail draft and saves independent reply iterations and automatic mode", async () => {
     renderCampaigns();
-    expect(screen.getByRole("radio", {name:/Brouillon Gmail/})).toBeChecked();
+    expect(screen.getByRole("radio", {name:/Brouillon/})).toBeChecked();
     expect(screen.queryByRole("combobox",{name:/Automatique pour/})).not.toBeInTheDocument();
     const section=screen.getByRole("heading",{name:"Instructions de réponse"}).closest("section")!;
     expect(screen.queryByRole("heading",{name:"Instructions pour les réponses"})).not.toBeInTheDocument();

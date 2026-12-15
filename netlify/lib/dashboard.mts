@@ -1,8 +1,6 @@
 import { sequenceStatus, type SequenceStatusRow } from "./sequence-status.mts";
 import { sqlQuery } from "./db.mts";
 import { credentialVaultConfigured } from "./credentials.mts";
-import { bobworkHistory } from "./bobwork-history.mts";
-
 type DbRow = Record<string, unknown>;
 
 const STEPS = ["J0", "R1", "R2", "R3", "R4", "R5"] as const;
@@ -32,14 +30,6 @@ function timeValue(value: unknown): string {
 
 function jsonObject(value: unknown): DbRow {
   return value && typeof value === "object" && !Array.isArray(value) ? value as DbRow : {};
-}
-
-function firstMetric(metrics: DbRow, ...keys: string[]): unknown {
-  const sources = [metrics, jsonObject(metrics.statistics), jsonObject(metrics.stats), jsonObject(metrics.metrics)];
-  for (const source of sources) {
-    for (const key of keys) if (source[key] !== undefined && source[key] !== null) return source[key];
-  }
-  return null;
 }
 
 function nullableNumber(value: unknown): number | null {
@@ -252,41 +242,21 @@ export async function loadDashboard(): Promise<Record<string, unknown>> {
       order by conv.campaign_id, conv.prospect_id, m.step, m.content_version desc, m.created_at desc, m.id desc
     `),
     sqlQuery(`
-      select ga.*, ga.kernel_until::text as kernel_date,
-             kr.state as kernel_state,kr.requested_at as kernel_at, tv.metadata->>'status' as truly_status, tv.last_verified_at as truly_at,
-             tv.verification_error_code as truly_error, policy.effective_daily_limit, policy.decision_id, policy.score as ai_score, policy.rationale as ai_rationale, policy.action as ai_action, policy.decided_at, policy.ai_daily_limit,
+      select ga.*, latest.observed_at as truly_at, policy.effective_daily_limit, policy.decision_id, policy.score as ai_score, policy.rationale as ai_rationale, policy.action as ai_action, policy.decided_at, policy.ai_daily_limit,
              decision_history.items as deliverability_decisions,
              last_scored.score as last_deliverability_score,last_scored.created_at as last_scored_at,
-             bw_history.items as bobwork_history,
-             bw.connected as bobwork_connected,
-             bw.warmup_state as bobwork_warmup_state,
-             bw.metrics as bobwork_metrics,
-             bw.observed_at as bobwork_observed_at,
-             bc.status as bobwork_connection_status,
-             bc.last_sync_at as bobwork_last_sync_at,
-             bc.last_error_code as bobwork_last_error_code,
              diagnostics.results as verifier_results,
              diagnostics.observed_at as verifier_observed_at
       from app.gmail_accounts ga
-      left join lateral (select state, requested_at from app.truly_kernel_reports
-        where account_id=ga.id and binding=ga.kernel_binding and run_id is not null
-        order by requested_at desc limit 1) kr on true
-      left join vault.credentials tv on tv.id=ga.truly_credential_id and tv.retired_at is null and tv.kind='trulyinbox'
       left join lateral (
-        select b.connected, b.warmup_state, b.metrics, b.observed_at
-        from app.bobwork_snapshots b
-        where b.account_id = ga.id
-        order by b.observed_at desc
-        limit 1
-      ) bw on true
-      left join app.bobwork_connections bc on bc.singleton
+        select greatest(
+          (select max(observed_at) from app.truly_daily where account_id=ga.id),
+          (select max(observed_at) from app.truly_kernel_reports where account_id=ga.id and state='observed')
+        ) as observed_at
+      ) latest on true
       left join agent_api.account_volume_policy policy on policy.account_id=ga.id
       left join lateral(select d.score,d.created_at from app.deliverability_decisions d
         where d.account_id=ga.id and d.score is not null order by d.created_at desc,d.id desc limit 1) last_scored on true
-      left join lateral(select jsonb_agg(jsonb_build_object('at',b.observed_at,'metrics',b.metrics) order by b.observed_at) as items
-        from (select distinct on (observed_at) observed_at,metrics from app.bobwork_snapshots
-          where account_id=ga.id and observed_at>=clock_timestamp()-interval '180 days'
-          order by observed_at desc,id desc limit 1000) b) bw_history on true
       left join lateral (select jsonb_agg(jsonb_build_object('id',d.id,'action',d.action,'limit',d.daily_limit,'score',d.score,'rationale',d.rationale,'evidence',d.evidence,'at',d.created_at) order by d.created_at desc) as items
         from (select * from app.deliverability_decisions where account_id=ga.id order by created_at desc,id desc limit 10) d) decision_history on true
       left join lateral (
@@ -608,8 +578,7 @@ export async function loadDashboard(): Promise<Record<string, unknown>> {
     };
   });
 
-  const gmailAccounts = accountRows.map((row) => {
-    const bobworkMetrics = jsonObject(row.bobwork_metrics);
+  const mailAccounts = accountRows.map((row) => {
     return {
       id: textValue(row.id),
       email: textValue(row.email),
@@ -622,17 +591,12 @@ export async function loadDashboard(): Promise<Record<string, unknown>> {
       deliverabilityScore: nullableNumber(row.ai_score),
       deliverabilityAssessedAt: isoValue(row.decided_at),
       lastScoredDeliverability: row.last_deliverability_score==null?null:{score:nullableNumber(row.last_deliverability_score),at:isoValue(row.last_scored_at)},
-      deliveryMode: textValue(row.delivery_mode,"email_spam_tester"),
+      provider: textValue(row.mail_provider,"gmail"),
+      deliveryMode: textValue(row.delivery_mode,"off"),
       stopPending: nullableText(row.stop_pending),
-      kernelProfile: nullableText(row.kernel_profile_id),
-      kernelUntil: nullableText(row.kernel_date),
-      kernelState: nullableText(row.kernel_state),
-      kernelAt: isoValue(row.kernel_at),
-      trulyLinked: row.truly_credential_id != null,
-      trulyStatus: nullableText(row.truly_status),
+      trulyStatus: textValue(row.truly_status,"unknown"),
+      trulyDeclaredAt: isoValue(row.truly_declared_at),
       trulyAt: isoValue(row.truly_at),
-      trulyError: nullableText(row.truly_error),
-      bobworkHistory: bobworkHistory(row.bobwork_history),
       deliverabilityDecisions: Array.isArray(row.deliverability_decisions) ? row.deliverability_decisions : [],
       warmupDailyLimit: row.warmup_daily_limit == null ? null : numberValue(row.warmup_daily_limit),
       sendDays: Array.isArray(row.send_days) ? row.send_days.map(numberValue) : [],
@@ -648,19 +612,6 @@ export async function loadDashboard(): Promise<Record<string, unknown>> {
       imapVerifiedAt: isoValue(row.imap_verified_at),
       lastSyncAt: isoValue(row.last_sync_at),
       lastErrorCode: nullableText(row.last_error_code),
-      bobworkSetupConfirmed: Boolean(row.bobwork_setup_confirmed),
-      bobworkConnected: row.bobwork_connected == null ? null : Boolean(row.bobwork_connected),
-      bobworkWarmupState: textValue(row.bobwork_warmup_state, "unknown"),
-      bobworkObservedAt: isoValue(row.bobwork_observed_at),
-      bobworkConnectionStatus: textValue(row.bobwork_connection_status, "unconfigured"),
-      bobworkLastSyncAt: isoValue(row.bobwork_last_sync_at),
-      bobworkLastErrorCode: nullableText(row.bobwork_last_error_code),
-      bobworkReadyForOutbound: nullableBoolean(firstMetric(bobworkMetrics,
-        "ready_for_outbound", "readyForOutbound", "is_ready_for_outbound", "isReadyForOutbound")),
-      bobworkHealthScore: nullableNumber(firstMetric(bobworkMetrics,
-        "health_score", "healthScore", "deliverability_score", "deliverabilityScore")),
-      bobworkSpamRate7d: nullableNumber(firstMetric(bobworkMetrics,
-        "spam_rate_7d_pct", "spam_rate_7d", "spamRate7d", "seven_day_spam_rate", "sevenDaySpamRate")),
       verifierResults: Array.isArray(row.verifier_results) ? row.verifier_results.map((result) => {
         const value = jsonObject(result);
         return {
@@ -756,7 +707,7 @@ export async function loadDashboard(): Promise<Record<string, unknown>> {
     })),
     campaigns,
     prospects,
-    gmailAccounts,
+    mailAccounts,
     providers,
     experiments,
     attachments: attachmentRows.map((row) => ({

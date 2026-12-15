@@ -1,21 +1,21 @@
 import { useState, useRef, type FormEvent } from "react";
-import { metricLabels, periods, kernelStates, type KernelReport } from "../lib/truly-kernel";
+import { metricLabels, periods, reportStates, type TrulyReport } from "../lib/truly";
 import { api } from "../lib/api";
-import type { GmailAccount } from "../types";
+import type { MailAccount } from "../types";
 
-export function KernelReports({
+export function TrulyReports({
   account,
   reports,
   refresh,
 }: {
-  account: GmailAccount;
-  reports: KernelReport[];
+  account: MailAccount;
+  reports: TrulyReport[];
   refresh: () => void;
 }) {
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const pending = useRef<{ scope: string; id: string } | null>(null);
-  const linked = account.deliveryMode === "trulyinbox" && account.kernelProfile;
+  const linked = account.deliveryMode === "trulyinbox";
   if (!linked && !reports.length) return null;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -33,7 +33,7 @@ export function KernelReports({
     if (pending.current?.scope !== scope) pending.current = { scope, id: crypto.randomUUID() };
     setSaving(true);
     try {
-      await api.saveKernelReport(account.id, { period, metrics, id: pending.current.id });
+      await api.saveTrulyReport(account.id, { period, metrics, id: pending.current.id });
       pending.current = null;
       form.reset();
       setMessage("Relevé enregistré.");
@@ -45,8 +45,8 @@ export function KernelReports({
     }
   }
   return (
-    <section className="kernel-history">
-      <h4>Tableau de bord TrulyInbox · Kernel</h4>
+    <section className="truly-history">
+      <h4>Tableau de bord TrulyInbox · Périodes glissantes</h4>
       <small>
         Ces relevés peuvent couvrir des périodes qui se chevauchent. Ils restent séparés des totaux journaliers.
       </small>
@@ -55,7 +55,7 @@ export function KernelReports({
           <summary>Saisir les statistiques visibles</summary>
           <form onSubmit={submit}>
             <p>Recopie les données d’une même période pour {account.email}. Laisse les autres champs vides.</p>
-            <div className="kernel-metrics">
+            <div className="truly-metrics">
               <label className="field">
                 <span>Période affichée</span>
                 <select name="period" defaultValue="unknown">
@@ -116,7 +116,7 @@ export function KernelReports({
                           .join(" · ")
                       : r.state === "pending" && Date.parse(r.at) < Date.now() - 7200000
                         ? "Relevé interrompu"
-                        : kernelStates[r.state]}
+                        : reportStates[r.state]}
                   </td>
                 </tr>
               ))}

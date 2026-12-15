@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { IDLE_CHECK_INTERVAL, workerGovernor } from "../lib/worker-idle.mts";
 import type { Config, Context } from "@netlify/functions";
 import { sqlOne, sqlQuery } from "../lib/db.mts";
-import { createGmailDraft } from "../lib/gmail.mts";
+import { createMailDraft } from "../lib/mail.mts";
 import { refreshConversation } from "../lib/mailbox-sync.mts";
 import { workerFailure, workerResult } from "../lib/worker-response.mts";
 import { recoverFalseSentDraft } from "../lib/draft-recovery.mts";
@@ -38,6 +38,7 @@ async function syncOneDraft(worker: string, interactive: boolean, includeCreated
         join lateral (
           select p.id from app.gmail_accounts p
           where p.status='active' and p.paused_at is null and p.deleted_at is null and p.credential_id is not null
+            and (alias_account.mail_provider='gmail' or p.id=alias_account.id)
             and (p.id=r.gmail_account_id or r.gmail_account_id is null and (p.role='primary' or p.id=alias_account.id))
           order by case when p.role='primary' then 0 else 1 end,p.created_at limit 1
         ) primary_account on true
@@ -82,7 +83,7 @@ async function syncOneDraft(worker: string, interactive: boolean, includeCreated
     }
     const references = [...draft.source_references];
     if (draft.source_message_id_header && !references.includes(draft.source_message_id_header)) references.push(draft.source_message_id_header);
-    const result = await createGmailDraft({
+    const result = await createMailDraft({
       fromEmail: draft.sender_email,credentialEmail: draft.credential_email,fromName: draft.sender_name,
       credentialId: draft.credential_id,recipient: draft.recipient,subject: draft.proposed_subject,text: draft.proposed_body,
       sourceThreadId:current.source_thread_id,checkOnly:draft.state==="created",

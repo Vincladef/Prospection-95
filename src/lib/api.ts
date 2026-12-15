@@ -1,5 +1,5 @@
 import { getAccessToken } from "./auth";
-import type { ApiErrorPayload, BlacklistPage, Campaign, DashboardData, GmailTestSendResult, GmailVerificationResult, ImportPreview,PlacementDashboard,MailboxPage,MailboxDetail } from "../types";
+import type { ApiErrorPayload, BlacklistPage, Campaign, DashboardData, MailTestSendResult, MailVerificationResult, ImportPreview,DeliveryHistory,MailboxPage,MailboxDetail } from "../types";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -107,20 +107,20 @@ export const api = {
     request("/exclusions", { method: "POST", body: JSON.stringify(payload) }),
   deleteExclusion: (id: string) =>
     request(`/exclusions/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  saveGmailAccount: (payload: Record<string, unknown>, id?: string) =>
-    request(id ? `/gmail-accounts/${encodeURIComponent(id)}` : "/gmail-accounts", {
+  saveMailAccount: (payload: Record<string, unknown>, id?: string) =>
+    request(id ? `/mail-accounts/${encodeURIComponent(id)}` : "/mail-accounts", {
       method: id ? "PATCH" : "POST",
       body: JSON.stringify(payload),
     }),
-  testGmailAccount: (id: string) =>
-    request<GmailVerificationResult>(`/gmail-accounts/${encodeURIComponent(id)}/test`, { method: "POST" }),
-  sendGmailTestEmail: (id: string, recipient: string) =>
-    request<GmailTestSendResult>(`/gmail-accounts/${encodeURIComponent(id)}/test-send`, {
+  testMailAccount: (id: string) =>
+    request<MailVerificationResult>(`/mail-accounts/${encodeURIComponent(id)}/test`, { method: "POST" }),
+  sendMailTestEmail: (id: string, recipient: string) =>
+    request<MailTestSendResult>(`/mail-accounts/${encodeURIComponent(id)}/test-send`, {
       method: "POST",
       body: JSON.stringify({ recipient }),
     }),
-  deleteGmailAccount: (id: string) =>
-    request(`/gmail-accounts/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  deleteMailAccount: (id: string) =>
+    request(`/mail-accounts/${encodeURIComponent(id)}`, { method: "DELETE" }),
   saveProvider: (payload: Record<string, unknown>, id?: string) =>
     request(id ? `/providers/${encodeURIComponent(id)}` : "/providers", {
       method: id ? "PATCH" : "POST",
@@ -128,27 +128,12 @@ export const api = {
     }),
   deleteProvider: (id: string) =>
     request(`/providers/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  placement: (days: 7 | 30 | 90 | 180) => request<PlacementDashboard>(`/placement?days=${days}`),
-  requestPlacement: (input: { accountId: string; service: string; requestKey: string; publicResultsAccepted: boolean }) =>
-    request<{ id: string }>("/placement", { method: "POST", body: JSON.stringify(input) }),
-  setPlacementAutomation: (service: string, enabled: boolean, publicResultsAccepted: boolean) =>
-    request(`/placement/${encodeURIComponent(service)}`, { method: "PATCH", body: JSON.stringify({ enabled, publicResultsAccepted }) }),
-  setPlacementTarget: (service: string, accountId: string, target: number | null) =>
-    request(`/placement/${encodeURIComponent(service)}/cadence/${encodeURIComponent(accountId)}`, {
-      method: "PATCH", body: JSON.stringify({ target }),
-    }),
-  pauseWarmup: (id:string, service:string, version:number) =>
-    request<{paused:true}>(`/gmail-accounts/${encodeURIComponent(id)}/pause-warmup`,{
-      method:"POST",body:JSON.stringify({service,version,confirm:true}),
-    }),
-  verifyTruly: (input:{email:string;workspace:string;key:string}) =>
-    request<{status:string;days:number}>("/trulyinbox/verify", {method:"POST",body:JSON.stringify(input)}),
-  saveKernelReport:(id:string,input:{id:string;period:string;metrics:Record<string,number>})=>
+  deliveryHistory: (id: string, days: number) =>
+    request<DeliveryHistory>(`/trulyinbox?account=${encodeURIComponent(id)}&days=${days}`),
+  saveTrulyReport:(id:string,input:{id:string;period:string;metrics:Record<string,number>})=>
     request(`/trulyinbox/${encodeURIComponent(id)}/report`,{method:"POST",body:JSON.stringify(input)}),
-  saveTrulyReading: (id:string,input:{date:string;sent:number;spam:number}) =>
+  saveTrulyReading: (id:string,input:{date:string;sent:number;spam:number;delivered:number|null;bounced:number|null;replace:boolean}) =>
     request(`/trulyinbox/${encodeURIComponent(id)}`,{method:"POST",body:JSON.stringify(input)}),
-  syncBobwork: () =>
-    request<{ ok: true; records: number; resources: string[]; observedAt: string | null }>("/bobwork/sync", { method: "POST" }),
   uploadInstructionAttachment: (input: { file: File; scope: "global" | "campaign"; campaignId?: string | null; fieldKey: string }) => {
     const form = new FormData();
     form.set("file", input.file);

@@ -1,7 +1,7 @@
 import { EngagementStats } from "./EngagementStats";
 import { type DragEvent, type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
-import type { Campaign, CampaignFolder, Experiment, GmailAccount, InstructionAttachment, Prospect, SequenceContent } from "../types";
+import type { Campaign, CampaignFolder, Experiment, MailAccount, InstructionAttachment, Prospect, SequenceContent } from "../types";
 import { InstructionAttachments } from "./InstructionAttachments";
 import { followupTiming } from "../lib/sequence-timing";
 import { campaignVariantDefaults, editorVariantSnapshot, experimentReference, materializeVariant, resolveVariantGroups, sameVariantConfiguration, type VariantGroupKey, type VariantOverrides } from "../lib/variant-configuration";
@@ -9,7 +9,7 @@ import { campaignVariantDefaults, editorVariantSnapshot, experimentReference, ma
 interface CampaignsViewProps {
   campaigns: Campaign[];
   folders: CampaignFolder[];
-  accounts: GmailAccount[];
+  accounts: MailAccount[];
   experiments: Experiment[];
   attachments: InstructionAttachment[];
   prospects: Prospect[];
@@ -92,7 +92,7 @@ function CampaignEditor({
   campaign: Campaign;
   campaignNumber: number;
   prospectCount: number;
-  accounts: GmailAccount[];
+  accounts: MailAccount[];
   folders: CampaignFolder[];
   experiments: Experiment[];
   attachments: InstructionAttachment[];
@@ -418,7 +418,7 @@ function CampaignEditor({
             </label>
 
             <div className="target-field v22-sender-field">
-              <span>Compte Gmail expéditeur</span>
+              <span>Compte expéditeur</span>
               <div className="v22-sender-choice">
                 <label><input type="radio" name="sender-mode" checked={draft.senderStrategy === "fixed"} onChange={() => setDraft((current) => ({ ...current, senderStrategy: "fixed" }))} /> Compte fixe</label>
                 <label><input type="radio" name="sender-mode" checked={draft.senderStrategy === "pool"} onChange={() => setDraft((current) => ({ ...current, senderStrategy: "pool" }))} /> Répartir entre les comptes</label>
@@ -433,7 +433,7 @@ function CampaignEditor({
                 </div>
               ) : (
                 <div className="v22-pool-preview">
-                  <strong>{senderAccounts.length ? `${senderAccounts.length} compte(s) Gmail disponibles` : "⚠ Aucun compte disponible"}</strong>
+                  <strong>{senderAccounts.length ? `${senderAccounts.length} compte(s) disponibles` : "⚠ Aucun compte disponible"}</strong>
                   {senderAccounts.map((account) => (
                     <label className="v22-sender-chip" key={account.id}>
                       <input
@@ -592,12 +592,12 @@ function CampaignEditor({
         <section className="target-section">
           <div className="target-section-title"><h3>Instructions de réponse</h3><small>Une étape = une itération IA, pour chaque nouveau message reçu</small></div>
           <div className="v21-approval-options">
-            <label className="v21-choice"><input type="radio" name="reply-mode" checked={draft.replyMode === "draft"} onChange={() => setDraft(current => ({ ...current, replyMode: "draft" }))} /><span><strong>Brouillon Gmail</strong><small>Prépare une réponse à relire et envoyer dans Gmail.</small></span></label>
-            <label className="v21-choice"><input type="radio" name="reply-mode" checked={draft.replyMode === "automatic"} onChange={() => setDraft(current => ({ ...current, replyMode: "automatic" }))} /><span><strong>Réponse automatique</strong><small>Envoie sans brouillon Gmail, après une attente variable d’au moins 10 minutes et dans les plages autorisées.</small></span></label>
+            <label className="v21-choice"><input type="radio" name="reply-mode" checked={draft.replyMode === "draft"} onChange={() => setDraft(current => ({ ...current, replyMode: "draft" }))} /><span><strong>Brouillon</strong><small>Prépare une réponse à relire et envoyer depuis la messagerie.</small></span></label>
+            <label className="v21-choice"><input type="radio" name="reply-mode" checked={draft.replyMode === "automatic"} onChange={() => setDraft(current => ({ ...current, replyMode: "automatic" }))} /><span><strong>Réponse automatique</strong><small>Envoie sans brouillon, après une attente variable d’au moins 10 minutes et dans les plages autorisées.</small></span></label>
           </div>
           {draft.replyMode === "automatic" ? <label className="reply-auto-scope">Automatique pour <select value={draft.replyAutoScope} onChange={event => { const value=event.target.value as Campaign["replyAutoScope"]; setDraft(current => ({ ...current, replyAutoScope: value })); }}>
             <option value="first">Le premier échange uniquement</option><option value="all">Tous les échanges</option>
-          </select><small>Les échanges suivants seront préparés en brouillons Gmail si tu limites l’automatique au premier.</small></label> : null}
+          </select><small>Les échanges suivants seront préparés en brouillons si tu limites l’automatique au premier.</small></label> : null}
           {variantBlock("reply", "Instructions de réponse", <div className="v23-pass-config">
             <div className="v23-pass-list" ref={replyList}>{replySteps.map((instruction,index) => <div className="v23-pass-step" key={index}>
               <button className="instruction-step-remove" type="button" aria-label={`Supprimer l’étape de réponse ${index + 1}`} title={`Supprimer l’étape de réponse ${index + 1}`} disabled={replySteps.length <= 1} onClick={() => setReplySteps(replySteps.filter((_, i) => i !== index))}>×</button>

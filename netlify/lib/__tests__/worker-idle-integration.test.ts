@@ -7,7 +7,7 @@ vi.mock("../worker-idle.mts", async (importOriginal) => ({
 }));
 vi.mock("../db.mts", () => ({ sqlOne: vi.fn(), sqlQuery: vi.fn(), sqlTransaction: vi.fn(), pingDatabase: vi.fn() }));
 vi.mock("../auth.mts", () => ({ isProductionOutboundEnabled: vi.fn(() => true) }));
-vi.mock("../gmail.mts", () => ({ createGmailDraft: vi.fn(), sendGmailMessage: vi.fn() }));
+vi.mock("../mail.mts", () => ({ createMailDraft: vi.fn(), sendMailMessage: vi.fn() }));
 vi.mock("../imap.mts", () => ({ fetchMailboxDelta: vi.fn() }));
 vi.mock("../mailbox-sync.mts", () => ({ recordMailboxMessages: vi.fn(), refreshConversation: vi.fn() }));
 vi.mock("../unified-mailbox-sync.mts", () => ({
@@ -28,7 +28,7 @@ import { recordMailboxMessages } from "../mailbox-sync.mts";
 import { recoverReplyContent } from "../reply-content-recovery.mts";
 import { recoverFalseSentDraft } from "../draft-recovery.mts";
 import { processMailboxJob, refreshMailboxThread } from "../unified-mailbox-sync.mts";
-import { sendGmailMessage, createGmailDraft } from "../gmail.mts";
+import { sendMailMessage, createMailDraft } from "../mail.mts";
 import dispatch from "../../functions/dispatch-outbox.mts";
 import mailboxes from "../../functions/sync-mailboxes.mts";
 import unified from "../../functions/sync-unified-mailbox.mts";
@@ -57,7 +57,7 @@ describe("idle workers and bounded catch-up", () => {
       const response = await handler(request(), context);
       expect(await response.json()).toMatchObject({ ok: true, skipped: "idle" });
       for (const action of [sqlOne, sqlQuery, recoverReplyContent, recoverFalseSentDraft,
-        fetchMailboxDelta, processMailboxJob, refreshMailboxThread, sendGmailMessage, createGmailDraft]) {
+        fetchMailboxDelta, processMailboxJob, refreshMailboxThread, sendMailMessage, createMailDraft]) {
         expect(action).not.toHaveBeenCalled();
       }
     });
@@ -139,10 +139,10 @@ describe("idle workers and bounded catch-up", () => {
     vi.mocked(sqlOne).mockResolvedValueOnce(existing("one")).mockResolvedValueOnce({ id: "one" })
       .mockResolvedValueOnce(existing("two")).mockResolvedValueOnce({ id: "two" })
       .mockResolvedValueOnce(null);
-    vi.mocked(createGmailDraft).mockResolvedValue({ mailbox: "Drafts", threadingVerified: false });
+    vi.mocked(createMailDraft).mockResolvedValue({ mailbox: "Drafts", threadingVerified: false });
     expect(await (await drafts(request(), context)).json()).toMatchObject({ ok: true, checked: 2 });
-    expect(createGmailDraft).toHaveBeenCalledTimes(2);
-    expect(createGmailDraft).toHaveBeenCalledWith(expect.objectContaining({ checkOnly: true }));
+    expect(createMailDraft).toHaveBeenCalledTimes(2);
+    expect(createMailDraft).toHaveBeenCalledWith(expect.objectContaining({ checkOnly: true }));
     expect(recoverFalseSentDraft).toHaveBeenCalledOnce();
     expect(workerGovernor.rest).toHaveBeenCalledWith("drafts");
     expect(workerGovernor.keepActive).not.toHaveBeenCalled();
@@ -154,10 +154,10 @@ describe("idle workers and bounded catch-up", () => {
       id: "new", state: "requested", conversation_id: "new", lease_token: "new",
       sender_email: "sender@example.test", recipient: "recipient@example.test", source_references: [],
     }).mockResolvedValueOnce({ id: "new" });
-    vi.mocked(createGmailDraft).mockResolvedValue({ mailbox: "Drafts", threadingVerified: false });
+    vi.mocked(createMailDraft).mockResolvedValue({ mailbox: "Drafts", threadingVerified: false });
     expect(await (await drafts(request(), context)).json()).toMatchObject({ ok: true, draftId: "new" });
     expect(sqlOne).toHaveBeenNthCalledWith(1, expect.any(String), [false, false]);
-    expect(createGmailDraft).toHaveBeenCalledWith(expect.objectContaining({ checkOnly: false }));
+    expect(createMailDraft).toHaveBeenCalledWith(expect.objectContaining({ checkOnly: false }));
     expect(recoverFalseSentDraft).not.toHaveBeenCalled();
     expect(workerGovernor.keepActive).toHaveBeenCalledWith("drafts");
   });
@@ -169,7 +169,7 @@ describe("idle workers and bounded catch-up", () => {
     expect(workerGovernor.rest).toHaveBeenCalledWith("dispatch", undefined);
     expect(randomInt).not.toHaveBeenCalled();
     expect(sqlOne).toHaveBeenCalledTimes(2);
-    expect(sendGmailMessage).not.toHaveBeenCalled();
+    expect(sendMailMessage).not.toHaveBeenCalled();
   });
   it("retains the random SMTP lottery after discovering due work", async () => {
     vi.mocked(workerGovernor.shouldProbe).mockResolvedValue(true);
@@ -178,7 +178,7 @@ describe("idle workers and bounded catch-up", () => {
     expect(await (await dispatch(request(), context)).json()).toMatchObject({ skipped: "random_pacing" });
     expect(workerGovernor.keepActive).toHaveBeenCalledWith("dispatch");
     expect(vi.mocked(sqlOne).mock.calls.some(([query]) => query.includes("app.lease_outbox_jobs"))).toBe(false);
-    expect(sendGmailMessage).not.toHaveBeenCalled();
+    expect(sendMailMessage).not.toHaveBeenCalled();
   });
 
 });

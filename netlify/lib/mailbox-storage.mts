@@ -1,6 +1,6 @@
 import { sqlOne, sqlQuery } from "./db.mts";
 import { classifyOperationalMessage, type SyncedMessage } from "./imap.mts";
-import {draftHash} from "./mailbox-gmail.mts";
+import {draftHash} from "./mailbox-imap.mts";
 
 // Reconcile only legacy standalone replies explicitly queued by the owner
 // before the mailbox was restricted to P95 prospecting. Never create unrelated

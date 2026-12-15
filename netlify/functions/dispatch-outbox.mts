@@ -5,7 +5,7 @@ import type { Config, Context } from "@netlify/functions";
 import { isProductionOutboundEnabled } from "../lib/auth.mts";
 import { sqlOne, sqlQuery } from "../lib/db.mts";
 import { refreshConversation } from "../lib/mailbox-sync.mts";
-import { sendGmailMessage } from "../lib/gmail.mts";
+import { sendMailMessage } from "../lib/mail.mts";
 import { prepareTrackedMessage, trackingBaseUrl } from "../lib/tracking.mts";
 import { workerFailure, workerResult } from "../lib/worker-response.mts";
 import { refreshUnifiedConversation } from "../lib/unified-mailbox-sync.mts";
@@ -238,7 +238,7 @@ export default async function dispatchOutbox(_request: Request, _context: Contex
       [job.message_id,job.tracking_opens_enabled,job.tracking_clicks_enabled,job.tracking_opens_enabled,job.tracking_opens_enabled && job.tracking_clicks_enabled,job.job_kind === "prospection" && !!job.reading_time_enabled && job.tracking_opens_enabled]);
     let checkFailed=false;
     const guarded=job.job_kind==="mailbox_reply" || job.job_kind==="reply" || job.job_kind==="prospection" && job.step!=="J0";
-    const result = await sendGmailMessage({
+    const result = await sendMailMessage({
       fromEmail: job.from_address,
       fromName: job.display_name,
       credentialId: job.credential_id,

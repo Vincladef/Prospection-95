@@ -1,7 +1,7 @@
 import {beforeEach,expect,it,vi} from "vitest";
 const m=vi.hoisted(()=>({one:vi.fn(),query:vi.fn(),sync:vi.fn(),state:vi.fn(),delta:vi.fn()}));
 vi.mock("../db.mts",()=>({sqlOne:m.one,sqlQuery:m.query}));
-vi.mock("../mailbox-gmail.mts",()=>({gmailThreadState:m.state,syncMailboxDraft:m.sync}));
+vi.mock("../mailbox-imap.mts",()=>({mailThreadState:m.state,syncMailboxDraft:m.sync}));
 vi.mock("../imap.mts",()=>({fetchMailboxDelta:m.delta}));
 vi.mock("../mailbox-sync.mts",()=>({recordMailboxMessages:async()=>undefined}));
 import {syncThreadDraft,refreshMailboxThread,processMailboxJob} from "../unified-mailbox-sync.mts";

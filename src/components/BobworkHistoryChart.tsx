@@ -1,8 +1,7 @@
 import {useEffect,useMemo,useRef,useState} from "react";
-import type {GmailAccount} from "../types";
+import type {BobworkObservation as Point} from "../types";
 import "./BobworkHistoryChart.css";
 
-type Point=NonNullable<GmailAccount["bobworkHistory"]>[number];
 type Metric="spamRate7d"|"sent7d"|"errors7d";
 const labels:Record<Metric,string>={spamRate7d:"Taux de spam (7 j)",sent7d:"Envois BobWork (7 j)",errors7d:"Erreurs BobWork (7 j)"};
 const date=(at:string,long=false)=>new Date(at).toLocaleString("fr-FR",{timeZone:"Europe/Paris",day:"numeric",month:"short",...(long?{year:"numeric",hour:"2-digit",minute:"2-digit"}:{})});

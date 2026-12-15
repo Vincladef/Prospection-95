@@ -1,5 +1,5 @@
 import { sqlOne,sqlQuery } from "./db.mts";
-import { gmailThreadState,syncMailboxDraft } from "./mailbox-gmail.mts";
+import { mailThreadState,syncMailboxDraft } from "./mailbox-imap.mts";
 import { fetchMailboxDelta } from "./imap.mts";
 import { recordMailboxMessages } from "./mailbox-sync.mts";
 import {prospectionMailboxScope,prospectionLinkedMessageIds} from "./mailbox-scope.mts";
@@ -28,7 +28,7 @@ async function context(id:string):Promise<ThreadContext|null>{
 }
 export async function refreshUnifiedConversation(id:string):Promise<void>{
  const t=await context(id);if(!t)throw new Error("gmail_account_unavailable");
- const state=await gmailThreadState({email:t.email,credentialId:t.credential_id,threadId:t.thread_id,identifiers:t.identifiers});
+ const state=await mailThreadState({email:t.email,credentialId:t.credential_id,threadId:t.thread_id,identifiers:t.identifiers});
  const delta=await fetchMailboxDelta({email:t.email,credentialId:t.credential_id,cursor:{mailbox:"__UNIFIED_ALL__",lastUid:0},
   maxMessages:100,...(state.threadId?{threadId:state.threadId}:{correspondent:t.correspondent})});
  await recordMailboxMessages({id:t.account_id,email:t.email,credentialId:t.credential_id},delta.messages);
@@ -74,7 +74,7 @@ export async function processMailboxJob():Promise<boolean>{
   if(job.kind==="draft"){
    if(Number(job.payload.version)===t.draft_version)await syncThreadDraft(t,"save");
   }else if(job.kind==="read"||job.kind==="archive"){
-   await gmailThreadState({email:t.email,credentialId:t.credential_id,threadId:t.thread_id,identifiers:t.identifiers,action:job.kind,value:job.payload.value});
+   await mailThreadState({email:t.email,credentialId:t.credential_id,threadId:t.thread_id,identifiers:t.identifiers,action:job.kind,value:job.payload.value});
   }
   await sqlQuery(`update app.mailbox_sync_jobs set status='completed',completed_at=clock_timestamp(),lease_expires_at=null,error_code=null
     where id=$1::uuid and lease_token=$2::uuid`,[job.id,job.lease_token]);
@@ -120,7 +120,7 @@ export async function refreshMailboxThread(
  const refreshKind=selected.priority?"priority":"routine";
  try{
   const t=await context(selected.id);if(!t)return refreshKind;
-  const state=await gmailThreadState({email:t.email,credentialId:t.credential_id,threadId:t.thread_id,identifiers:t.identifiers});
+  const state=await mailThreadState({email:t.email,credentialId:t.credential_id,threadId:t.thread_id,identifiers:t.identifiers});
   const delta=await fetchMailboxDelta({email:t.email,credentialId:t.credential_id,cursor:{mailbox:"__UNIFIED_ALL__",lastUid:Number(t.history_uid),uidValidity:t.history_uidvalidity},
    maxMessages:25,...(state.threadId?{threadId:state.threadId}:{correspondent:t.correspondent})});
   await recordMailboxMessages({id:t.account_id,email:t.email,credentialId:t.credential_id},delta.messages);

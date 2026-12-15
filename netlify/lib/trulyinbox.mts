@@ -1,118 +1,114 @@
 import { z } from "zod";
-import { HttpError } from "./http.mts";
+import { periods, metricLabels } from "../../src/lib/truly.ts";
+import { sqlOne } from "./db.mts";
+import { HttpError, json, parseJson } from "./http.mts";
+import { bobworkHistory } from "./bobwork-history.mts";
 
-export const trulyAccess = z.object({
-  workspace: z.string().regex(/^[1-9][0-9]{0,14}$/),
-  key: z
-    .string()
-    .trim()
-    .min(8)
-    .max(512)
-    .regex(/^ti_(?:ws|pk)_[!-~]+$/),
+const manualSchema = z.object({
+  period: z.enum(Object.keys(periods) as [keyof typeof periods, ...(keyof typeof periods)[]]),
+  metrics: z.record(z.string(), z.number().min(0).max(1000000)),
+  id: z.uuid(),
 });
-export type Access = z.infer<typeof trulyAccess>;
-const id = z.number().int().positive();
-const count = z.number().int().min(0).max(1_000_000);
-const day = z
-  .object({
-    date: z.iso.date(),
-    sent: count,
-    spamDetected: count,
-    delivered: count,
-    bounced: count,
-  })
-  .refine((row) => Math.max(row.delivered, row.bounced, row.spamDetected) <= row.sent);
-const stats = z.object({
-  accountId: id,
-  emailAddress: z.string(),
-  warmupStatus: z.string(),
-  dailyBreakdown: z.array(day).max(30),
-});
-const invalid = () => new HttpError(502, "truly_invalid", "Relevé TrulyInbox incomplet ou invalide.");
-const mismatch = () =>
-  new HttpError(409, "truly_mismatch", "Vérifie que cette adresse exacte est connectée à cet espace TrulyInbox.");
-
-async function call(access: Access, path: string, method: "GET" | "POST" = "GET") {
-  const { workspace, key } = trulyAccess.parse(access);
-  const response = await fetch(`https://lynx-api.trulyinbox.com/v2/workspaces/${workspace}/accounts${path}`, {
-    method,
-    redirect: "error",
-    headers: { authorization: `Bearer ${key}`, accept: "application/json" },
-    signal: AbortSignal.timeout(8000),
-  }).catch(() => {
-    throw new HttpError(503, "truly_network", "TrulyInbox est temporairement inaccessible.");
-  });
-  const body = await response.json().catch(() => null);
-  if (response.status === 429) {
-    const header = response.headers.get("retry-after");
-    const seconds = Number(header ?? body?.error?.retry_after);
-    const retry = Number.isFinite(seconds) && seconds > 0 ? Date.now() + seconds * 1000 : Date.parse(header ?? "");
-    const retryAt = Number.isFinite(new Date(retry).getTime()) ? retry : Date.now() + 3600000;
-    throw new HttpError(429, "truly_quota", "Quota TrulyInbox atteint. Réessaie plus tard.", { retryAt });
-  }
-  if (response.status === 403 && body?.error?.code === "api_access_not_in_plan")
-    throw new HttpError(
-      403,
-      "truly_plan",
-      "Cette offre TrulyInbox exclut l’API. Efface la clé pour utiliser le suivi manuel gratuit.",
-    );
-  if ([401, 403, 404].includes(response.status))
+export async function addTrulyReport(request: Request, accountId: string) {
+  const { metrics, period, id } = await parseJson(request, manualSchema);
+  if (
+    !Object.keys(metrics).length ||
+    Object.entries(metrics).some(
+      ([name, n]) =>
+        !Object.hasOwn(metricLabels, name) ||
+        (name.endsWith("_pct") || name === "health" ? n > 100 : !Number.isInteger(n) || n > metrics.sent),
+    )
+  )
     throw new HttpError(
       422,
-      "truly_access",
-      "Vérifie la clé, l’espace et les droits de lecture des comptes et des statistiques.",
+      "invalid_report",
+      "Vérifie les volumes et les pourcentages. Laisse les valeurs absentes vides.",
     );
-  if (!response.ok) throw new HttpError(502, "truly_unavailable", "TrulyInbox n’a pas pu fournir le relevé.");
-  if (!body?.data) throw invalid();
-  return body.data as unknown;
-}
-
-export async function readTruly(access: Access, email: string, remoteId?: number) {
-  const expected = email.trim().toLowerCase();
-  if (remoteId === undefined) {
-    const accounts = z
-      .array(z.object({ id, emailAddress: z.string() }))
-      .safeParse(await call(access, `?q=${encodeURIComponent(expected)}&limit=25`));
-    if (!accounts.success) throw invalid();
-    const matches = accounts.data.filter((a) => a.emailAddress.toLowerCase() === expected);
-    if (matches.length !== 1) throw mismatch();
-    remoteId = matches[0].id;
-  }
-  const result = stats.safeParse(await call(access, `/${id.parse(remoteId)}/analytics/stats?days=30`));
-  if (!result.success) throw invalid();
-  const data = result.data;
-  if (data.accountId !== remoteId || data.emailAddress.toLowerCase() !== expected) throw mismatch();
-  const days = data.dailyBreakdown;
-  const today = new Date().toISOString().slice(0, 10);
-  if (new Set(days.map((row) => row.date)).size !== days.length || days.some((row) => row.date >= today))
-    throw invalid();
-  const status = [
-    "active",
-    "paused",
-    "inactive",
-    "suspended",
-    "throttled",
-    "cooldown",
-    "disconnected",
-    "maintenance",
-    "enabled",
-    "disabled",
-  ].includes(data.warmupStatus)
-    ? data.warmupStatus
-    : "unknown";
-  return { remoteId, status, days };
-}
-
-export async function pauseTruly(access: Access, email: string, remoteId: number) {
-  const target = id.parse(remoteId);
-  const existing = await readTruly(access, email, target);
-  if (["paused", "disabled", "inactive"].includes(existing.status)) return true;
-  const data = await call(access, `/${target}/warmup/pause`, "POST");
-  const result = z.object({ id, emailAddress: z.string(), warmupStatus: z.string() }).safeParse(data);
-  return (
-    result.success &&
-    result.data.id === target &&
-    result.data.emailAddress.toLowerCase() === email.toLowerCase() &&
-    result.data.warmupStatus === "paused"
+  const row = await sqlOne(
+    `insert into app.truly_kernel_reports(id,account_id,binding,state,period,metrics,observed_at)
+    select $1,id,id,'observed',$3,$4::jsonb,clock_timestamp() from app.gmail_accounts
+    where id=$2 and delivery_mode='trulyinbox' and deleted_at is null and role<>'test_inbox'
+    on conflict(id) do nothing returning id`,
+    [id, accountId, period, JSON.stringify(metrics)],
   );
+  if (!row) {
+    // An identical retry is safe. A reused ID with different data is a conflict.
+    const replay = await sqlOne(
+      `select id from app.truly_kernel_reports where id=$1 and account_id=$2 and binding=$2
+         and run_id is null and period=$3 and metrics=$4::jsonb`,
+      [id, accountId, period, JSON.stringify(metrics)],
+    );
+    if (!replay)
+      throw new HttpError(
+        409,
+        "report_conflict",
+        "Vérifie le suivi de cette boîte et les relevés déjà enregistrés.",
+      );
+  }
+  return json({ saved: true });
+}
+
+export async function addTrulyReading(request: Request, accountId: string) {
+  const value = await parseJson(
+    request,
+    z.object({
+      date: z.iso.date(),
+      sent: z.number().int().min(0).max(1000000),
+      spam: z.number().int().nonnegative(),
+      delivered: z.number().int().nonnegative().nullable().default(null),
+      bounced: z.number().int().nonnegative().nullable().default(null),
+      replace: z.boolean().default(false),
+    }),
+  );
+  if (
+    Math.max(value.spam, value.bounced ?? 0, value.delivered ?? 0) > value.sent ||
+    value.date >= new Date().toISOString().slice(0, 10)
+  )
+    throw new HttpError(422, "invalid_day", "Vérifie les volumes et sélectionne une journée UTC terminée.");
+  const row = await sqlOne(
+    `insert into app.truly_daily(account_id,day,source,sent,spam,delivered,bounced)
+    select id,$2::date,'manual',$3,$4,$5,$6 from app.gmail_accounts
+    where id=$1 and delivery_mode='trulyinbox' and deleted_at is null and role<>'test_inbox'
+    on conflict(account_id,day,source) do update set sent=excluded.sent,spam=excluded.spam,
+      delivered=excluded.delivered,bounced=excluded.bounced,observed_at=clock_timestamp()
+      where $7::boolean
+    returning day`,
+    [accountId, value.date, value.sent, value.spam, value.delivered, value.bounced, value.replace],
+  );
+  if (!row)
+    throw new HttpError(409, "truly_disabled", "Suivi désactivé ou relevé déjà enregistré pour cette date.");
+  return json({ saved: true });
+}
+
+// Historical data is fetched on demand for the selected mailbox only.
+// Public report tokens, addresses of seed inboxes and raw provider payloads stay server-side.
+export async function deliveryHistory(request: Request) {
+  const params = new URL(request.url).searchParams;
+  const account = z.uuid().safeParse(params.get("account"));
+  const days = Number(params.get("days") ?? 30);
+  if (!account.success || ![7, 30, 90, 180].includes(days))
+    throw new HttpError(400, "invalid_history", "Vérifie la boîte et la période.");
+  const data = await sqlOne(
+    `select
+    (select coalesce(jsonb_agg(to_jsonb(d) order by day desc,source),'[]') from app.truly_daily d
+      where account_id=$1 and day >= (now() at time zone 'UTC')::date-$2::int
+        and day < (now() at time zone 'UTC')::date) as readings,
+    (select coalesce(jsonb_agg(to_jsonb(r) order by r.at desc),'[]') from (
+      select id,account_id,coalesce(observed_at,requested_at) as at,state,period,metrics,
+        case when run_id is null then 'manual' else 'kernel' end as source
+      from app.truly_kernel_reports where account_id=$1 and coalesce(observed_at,requested_at)>=now()-make_interval(days=>$2)) r) as reports,
+    (select coalesce(jsonb_agg(to_jsonb(h) order by changed_at desc),'[]')
+      from app.delivery_mode_history h where account_id=$1) as changes,
+    (select coalesce(jsonb_agg(to_jsonb(c) order by requested_at desc),'[]') from (
+      select t.id,t.account_id,t.service,t.status,t.requested_at,t.smtp_state,t.report_status,t.observed_at,t.error_code,
+        r.classified,r.spam from agent_api.placement_checks t
+      left join lateral (select count(*) filter(where outcome in ('inbox','spam','other')) as classified,
+        count(*) filter(where outcome='spam') as spam from agent_api.placement_observations where check_id=t.id) r on true
+      where t.account_id=$1) c) as tests,
+    (select jsonb_agg(jsonb_build_object('at',b.observed_at,'metrics',b.metrics) order by b.observed_at)
+      from (select distinct on (observed_at) observed_at,metrics from app.bobwork_snapshots
+        where account_id=$1 order by observed_at desc,id desc limit 1000) b) as bobwork`,
+    [account.data, days],
+  );
+  return json({ ...data, bobwork: bobworkHistory(data?.bobwork) });
 }

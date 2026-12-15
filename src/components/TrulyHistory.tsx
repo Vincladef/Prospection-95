@@ -1,15 +1,12 @@
 import { useState, type FormEvent } from "react";
-import type { GmailAccount, TrulyReading } from "../types";
+import type { MailAccount, TrulyReading } from "../types";
 import { api } from "../lib/api";
-import { kernelLabel } from "./KernelSetup";
-import { statusLabels } from "./DeliverySetup";
-
 export function TrulyHistory({
   account,
   rows,
   refresh,
 }: {
-  account: GmailAccount;
+  account: MailAccount;
   rows: TrulyReading[];
   refresh: () => void;
 }) {
@@ -25,16 +22,20 @@ export function TrulyHistory({
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const date = String(form.get("date"));
-    const input = { date, sent: Number(form.get("sent")), spam: Number(form.get("spam")) };
+    const optional = (name: string) => (form.get(name) ? Number(form.get(name)) : null);
+    const input = {
+      date,
+      sent: Number(form.get("sent")),
+      spam: Number(form.get("spam")),
+      delivered: optional("delivered"),
+      bounced: optional("bounced"),
+      replace: rows.some((r) => r.day === date && r.source === "manual"),
+    };
     if (input.spam > input.sent) {
       setMessage("Le nombre de spams dépasse les envois.");
       return;
     }
-    if (
-      rows.some((r) => r.day === date && r.source === "manual") &&
-      !window.confirm("Remplacer le relevé manuel de cette journée ?")
-    )
-      return;
+    if (input.replace && !window.confirm("Remplacer le relevé manuel de cette journée ?")) return;
     setBusy(true);
     try {
       await api.saveTrulyReading(account.id, input);
@@ -49,35 +50,15 @@ export function TrulyHistory({
   return (
     <section>
       <h4>Préchauffage TrulyInbox · Journées UTC</h4>
-      {active ? (
-        <p>
-          {account.trulyLinked
-            ? `API · ${statusLabels[account.trulyStatus ?? "unknown"] ?? "État inconnu"}`
-            : kernelLabel(account)}
-          {account.trulyAt
-            ? ` · Dernière synchronisation le ${new Date(account.trulyAt).toLocaleString("fr-FR")}`
-            : ""}
-        </p>
-      ) : null}
-      {active && account.trulyError ? (
-        <p role="alert">
-          {account.trulyError === "truly_quota"
-            ? "Quota atteint. Reprise différée."
-            : account.trulyError === "truly_plan"
-              ? "API indisponible sur cette offre. Le suivi manuel reste disponible."
-              : "Synchronisation impossible. Vérifie la clé et l’adresse dans Comptes Gmail."}
-        </p>
-      ) : null}
       <p>
         {sent
           ? `${spam} spams détectés sur ${sent} envois (${((spam * 100) / sent).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} %)`
-          : "Aucun envoi mesuré"}{" "}
+          : included.length
+            ? "0 envoi mesuré"
+            : "Aucune donnée journalière"}{" "}
         · {included.length} jours renseignés
       </p>
-      <small>
-        Journées UTC terminées. En cas de doublon, le total utilise le relevé API. Les volumes de préchauffage
-        couvrent un autre échantillon que les boîtes témoins.
-      </small>
+      <small>Journées UTC terminées. En cas de doublon, le total utilise le relevé API.</small>
       {active ? (
         <details className="placement-automation">
           <summary>Ajouter un relevé manuel</summary>
@@ -93,6 +74,14 @@ export function TrulyHistory({
             <label className="field">
               <span>Spams détectés</span>
               <input name="spam" type="number" min={0} max={1000000} required />
+            </label>
+            <label className="field">
+              Livrés (facultatif)
+              <input name="delivered" type="number" min={0} />
+            </label>
+            <label className="field">
+              Rebonds (facultatif)
+              <input name="bounced" type="number" min={0} />
             </label>
             <button className="win-button" disabled={busy}>
               Enregistrer le relevé

@@ -1,5 +1,5 @@
-import type { KernelReport,KernelState } from "./lib/truly-kernel";
-import type { DeliveryMode, Warmup } from "./lib/delivery-mode";
+import type { TrulyReport } from "./lib/truly";
+import type { MailProvider, TrulyStatus } from "./lib/mail";
 export type MessageStatus =
   | "draft"
   | "prepared"
@@ -137,17 +137,13 @@ export interface Prospect {
   version: number;
 }
 
-export interface GmailAccount {
-  deliveryMode?: DeliveryMode;
-  stopPending?: Warmup|null;
-  kernelProfile?: string|null;
-  kernelState?: KernelState|null;
-  kernelAt?: string|null;
-  kernelUntil?: string|null;
-  trulyLinked?: boolean;
-  trulyStatus?: string|null;
-  trulyError?: string|null;
-  trulyAt?: string|null;
+export interface MailAccount {
+  provider: MailProvider;
+  deliveryMode: "trulyinbox" | "off";
+  stopPending?: "bobwork" | "trulyinbox" | null;
+  trulyStatus: TrulyStatus;
+  trulyAt?: string | null;
+  trulyDeclaredAt?: string | null;
   id: string;
   email: string;
   displayName: string | null;
@@ -173,18 +169,7 @@ export interface GmailAccount {
   deliverabilityScore?: number | null;
   deliverabilityAssessedAt?: string | null;
   lastScoredDeliverability?: {score:number;at:string}|null;
-  bobworkHistory?: Array<{at:string;spamRate7d:number|null;sent7d:number|null;errors7d:number|null}>;
   deliverabilityDecisions?: Array<{id:string;action:string;limit:number;score:number|null;rationale:string;evidence:Array<{kind:string;id:string}>;at:string}>;
-  bobworkConnected: boolean | null;
-  bobworkSetupConfirmed: boolean;
-  bobworkWarmupState: string;
-  bobworkObservedAt: string | null;
-  bobworkConnectionStatus: string;
-  bobworkLastSyncAt: string | null;
-  bobworkLastErrorCode: string | null;
-  bobworkReadyForOutbound: boolean | null;
-  bobworkHealthScore: number | null;
-  bobworkSpamRate7d: number | null;
   verifierResults: DeliverabilityResult[];
   verifierObservedAt: string | null;
   version: number;
@@ -211,14 +196,14 @@ export interface InstructionAttachment {
   createdAt: string;
 }
 
-export interface GmailVerificationResult {
+export interface MailVerificationResult {
   smtp: boolean;
   imap: boolean;
   checkedAt: string;
   errorCode?: string;
 }
 
-export interface GmailTestSendResult {
+export interface MailTestSendResult {
   state: "accepted" | "failed" | "uncertain";
   checkedAt: string;
   messageId?: string;
@@ -297,7 +282,7 @@ export interface DashboardData {
   folders: CampaignFolder[];
   campaigns: Campaign[];
   prospects: Prospect[];
-  gmailAccounts: GmailAccount[];
+  mailAccounts: MailAccount[];
   providers: DeliverabilityProvider[];
   experiments: Experiment[];
   attachments: InstructionAttachment[];
@@ -342,6 +327,7 @@ export interface InteractionProfile {
 export type MailboxFolder = "inbox"|"action"|"waiting"|"archive"|"other"|"negative"|"positive";
 export type ResponseClassification = "positive"|"negative"|"information"|"meeting"|"ambiguous"|"opposition"|"automatic_reply"|"out_of_office"|"bounce"|"unrelated";
 export interface MailboxThread {
+ provider?: MailProvider;
  id:string;accountId:string;accountEmail:string;conversationId:string|null;prospectId:string|null;
  campaignId:string|null;campaignName:string|null;name:string;email:string;organization:string|null;subject:string;
  category:"normal"|"automatic"|"warmup";archived:boolean;unread:boolean;priority:boolean;needsReply:boolean;version:number;
@@ -364,38 +350,6 @@ export interface EngagementMetrics {
  measuredMessages:number;observedMessages:number;openRequests:number|null;repeatedOpenMessages:number|null;
  proxyOpenRequests:number;automatedOpenRequests:number;directOpenRequests:number;
  meanOpenIntervalSeconds:number|null;delaySamples:number;meanOpenToClickSeconds:number|null;
-}
-
-export interface PlacementService {
-  code: string;
-  name: string;
-  priority: number;
-  publishes_results: boolean;
-  daily_test_budget: number;
-  automatic_enabled: boolean;
-  create_blocked_until: string | null;
-  read_blocked_until: string | null;
-  last_error_code: string | null;
-  last_available_count: number | null;
-  last_available_at: string | null;
-}
-
-export interface PlacementSummary {
-  account_id: string;
-  service: string;
-  mailbox_provider: string | null;
-  checks: number;
-  measured_checks: number;
-  inbox: number;
-  spam: number;
-  other: number;
-  not_received: number;
-  pending: number;
-  unknown: number;
-  not_sent: number;
-  spam_rate: number | null;
-  lower_bound: number | null;
-  upper_bound: number | null;
 }
 
 export interface PlacementCheck {
@@ -422,25 +376,16 @@ export interface TrulyReading {
   delivered:number|null;
   bounced:number|null;
 }
-export interface PlacementDashboard {
-  readings?: TrulyReading[];
-  kernelReports?: KernelReport[];
-  changes?: {account_id:string;changed_at:string;mode:DeliveryMode;stop_pending:Warmup|null}[];
-  enabled: boolean;
-  services: PlacementService[];
-  summary: PlacementSummary[];
-  tests: PlacementCheck[];
-  cadence: PlacementCadence[];
+export interface BobworkObservation {
+  at: string;
+  spamRate7d: number | null;
+  sent7d: number | null;
+  errors7d: number | null;
 }
-
-export interface PlacementCadence {
-  account_id: string;
-  service: string;
-  owner_target: number | null;
-  target_per_week: number;
-  adjusted_until: string | null;
-  adjustment_reason: string | null;
-  due_on: string | null;
-  next_action_at: string | null;
-  state: string;
+export interface DeliveryHistory {
+  readings: TrulyReading[];
+  reports: TrulyReport[];
+  tests: PlacementCheck[];
+  bobwork: BobworkObservation[];
+  changes: {changed_at:string;mode:string;stop_pending:string|null}[];
 }

@@ -7,9 +7,9 @@ const migrationsDirectory = join(process.cwd(), "db", "migrations");
 describe("database safety contract", () => {
   it("keeps a contiguous additive migration set", () => {
     const files = readdirSync(migrationsDirectory).filter((name) => name.endsWith(".sql")).sort();
-    expect(files).toHaveLength(54);
+    expect(files).toHaveLength(55);
     expect(files.map((name) => name.slice(0, 3))).toEqual([
-      "001", "002", "003", "004", "005", "006", "007", "008", "009", "010", "011", "012", "013", "014", "015", "016", "017", "018", "019", "020", "021", "022", "023", "024", "025", "026", "027", "028", "029", "030", "031", "032", "033", "034", "035", "036", "037", "038", "039", "040", "041", "042", "043", "044", "045", "046", "047", "048", "049", "050", "051", "052", "053", "054",
+      "001", "002", "003", "004", "005", "006", "007", "008", "009", "010", "011", "012", "013", "014", "015", "016", "017", "018", "019", "020", "021", "022", "023", "024", "025", "026", "027", "028", "029", "030", "031", "032", "033", "034", "035", "036", "037", "038", "039", "040", "041", "042", "043", "044", "045", "046", "047", "048", "049", "050", "051", "052", "053", "054", "055",
     ]);
   });
 
@@ -37,9 +37,9 @@ describe("database safety contract", () => {
 
   it("keeps SMTP behind the explicit production switch and exposes the diagnostic route", () => {
     const api = readFileSync(join(process.cwd(), "netlify", "functions", "api.mts"), "utf8");
-    const gmail = readFileSync(join(process.cwd(), "netlify", "lib", "gmail.mts"), "utf8");
+    const gmail = readFileSync(join(process.cwd(), "netlify", "lib", "mail.mts"), "utf8");
     expect(api).toContain('parts[2] === "test-send"');
-    expect(api).toContain("sendGmailDiagnostic");
+    expect(api).toContain("sendMailDiagnostic");
     expect(gmail).toContain("if (!isProductionOutboundEnabled())");
     expect(gmail).toContain('"X-Prospection95-Diagnostic": "manual-test"');
   });
@@ -140,7 +140,7 @@ describe("database safety contract", () => {
     const sql = readFileSync(join(migrationsDirectory, "021_targeted_reliability_fixes.sql"), "utf8");
     const worker = readFileSync(join(process.cwd(), "netlify", "functions", "dispatch-outbox.mts"), "utf8");
     expect(worker).toContain("internet_message_id = coalesce(message.internet_message_id, $2)");
-    expect(worker.indexOf("message_id_persistence_failed")).toBeLessThan(worker.indexOf("const result = await sendGmailMessage"));
+    expect(worker.indexOf("message_id_persistence_failed")).toBeLessThan(worker.indexOf("const result = await sendMailMessage"));
     expect(sql).toContain("manual_outbound boolean := false");
     expect(sql).toContain("IF manual_outbound THEN");
     expect(sql).toContain("internet_message_id = coalesce(internet_message_id, p_internet_message_id)");

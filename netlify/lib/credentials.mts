@@ -17,8 +17,7 @@ export type CredentialKind =
   | "gmail_sender"
   | "gmail_primary"
   | "test_inbox"
-  | "bobwork"
-  | "trulyinbox";
+  | "zimbra";
 
 interface EncryptedSecret {
   ciphertext: Buffer;

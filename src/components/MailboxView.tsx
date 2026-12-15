@@ -32,7 +32,7 @@ export function MailboxView({campaigns,onOpenCampaign,onOpenProspect}:{campaigns
  },[campaign,account,folder,filter,search,page,refreshTick]);
  useEffect(()=>pollWhileActive(refresh,15000),[refresh]);
  const campaignLabel=campaign==="none"?"Sans campagne":campaigns.find(c=>c.id===campaign)?.name??"Toutes les campagnes";
- const accountLabel=data?.accounts.find(a=>a.id===account)?.email??"Tous les comptes Gmail";
+ const accountLabel=data?.accounts.find(a=>a.id===account)?.email??"Tous les comptes mail";
  const counts=data?.counts;const accounts=data?.accounts??[];
  return <section className="unified-mailbox" aria-label="Boîte mail unifiée">
   <div className="view-head"><div><h1>Boîte de réception unifiée</h1><p>Les réponses à vos campagnes Prospection 95, réunies dans une seule boîte.</p></div>
@@ -43,8 +43,8 @@ export function MailboxView({campaigns,onOpenCampaign,onOpenProspect}:{campaigns
    <div className="scope-bar">
     <label className="scope-field scope-main">1 · Campagne<select aria-label="Filtrer les conversations par campagne" value={campaign} onChange={e=>setCampaign(e.target.value)}>
      <option value="">Toutes les campagnes</option>{campaigns.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}<option value="none">Sans campagne</option></select></label>
-    <label className="scope-field">2 · Adresse Gmail<select aria-label="Filtrer les conversations par adresse Gmail" value={account} onChange={e=>setAccount(e.target.value)}>
-     <option value="">Tous les comptes Gmail</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.email}</option>)}</select></label>
+    <label className="scope-field">2 · Adresse mail<select aria-label="Filtrer les conversations par adresse mail" value={account} onChange={e=>setAccount(e.target.value)}>
+     <option value="">Tous les comptes mail</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.email}</option>)}</select></label>
     <button className="scope-clear" disabled={!campaign&&!account} onClick={()=>{setCampaign("");setAccount("");}}>Réinitialiser</button>
    </div>
    <div className="scope-hint"><span>◈</span><strong>{campaignLabel}</strong> · {accountLabel}</div>
@@ -62,12 +62,12 @@ export function MailboxView({campaigns,onOpenCampaign,onOpenProspect}:{campaigns
       <span className="avatar">{initials(t.name)}</span><span className="thread-content"><span className="thread-first"><span className="sender">{t.priority?"★ ":""}{t.name}</span><time>{dateLabel(t.lastMessageAt)}</time></span>
       <span className="subject">{t.subject||"(Sans objet)"}</span><span className="snippet">{t.lastDirection==="outbound"?"Vous : ":""}{t.snippet}</span>
       <span className="thread-tags"><ResponseBadge thread={t}/><span className={`tag ${t.needsReply?"action":"info"}`}>{threadStatus(t)}</span><span className="tag origin" title={t.accountEmail}>{t.accountEmail}</span>{t.campaignName?<span className="tag">{t.campaignName}</span>:null}</span></span></button>)}
-     {!data?.threads.length?<div className="thread-blank">{loading?"Chargement des conversations…":accounts.length?"Aucune conversation dans cette vue. Essayez une autre campagne, adresse ou catégorie.":"Connectez un compte Gmail dans les paramètres pour retrouver vos échanges."}</div>:null}
+     {!data?.threads.length?<div className="thread-blank">{loading?"Chargement des conversations…":accounts.length?"Aucune conversation dans cette vue. Essayez une autre campagne, adresse ou catégorie.":"Connectez un compte mail dans les paramètres pour retrouver vos échanges."}</div>:null}
      {data&&data.total>50?<div className="mail-pagination"><button disabled={page===1} onClick={()=>{setPage(p=>p-1);setReading(false);}}>← Précédent</button><span>{page} / {Math.ceil(data.total/50)}</span><button disabled={page*50>=data.total} onClick={()=>{setPage(p=>p+1);setReading(false);}}>Suivant →</button></div>:null}
     </div>
     {selected?<MailboxReader key={selected} id={selected} tick={refreshTick} onChanged={refresh} onBack={()=>setReading(false)} onOpenCampaign={onOpenCampaign} onOpenProspect={onOpenProspect}/>:<div className="reader empty-reader"><span>✉<br/>Sélectionnez une conversation pour lire l’échange.</span></div>}
    </div>
-   <footer className="mail-statusbar"><span>Prêt · {campaignLabel} · {accountLabel}</span><span>{accounts.some(a=>!a.caughtUpAt)?"Historique Gmail en cours de synchronisation":"Synchronisation automatique"}</span></footer>
+   <footer className="mail-statusbar"><span>Prêt · {campaignLabel} · {accountLabel}</span><span>{accounts.some(a=>!a.caughtUpAt)?"Historique en cours de synchronisation":"Synchronisation automatique"}</span></footer>
   </section>
   {accounts.some(a=>a.lastErrorCode)?<p className="mail-sync-warning" role="status">Un compte signale une erreur de synchronisation. Consultez son état dans les paramètres.</p>:null}
  </section>;
@@ -97,7 +97,7 @@ function MailboxReader({id,tick,onChanged,onBack,onOpenCampaign,onOpenProspect}:
  const t=data.thread;const all=[...older,...data.messages].filter((m,i,list)=>list.findIndex(x=>x.id===m.id)===i);const latest=all[all.length-1];
  return <section className="reader" aria-label="Lecture de la conversation">
   <div className="reader-toolbar"><button className="mobile-back" onClick={onBack}>← Conversations</button><span className="reader-action-label">Conversation</span><div className="reader-actions">
-   {t.gmailUrl?<a className="win-button gmail-conversation-link" href={t.gmailUrl} target="_blank" rel="noopener noreferrer" title={`Ouvrir ce fil dans Gmail (${t.accountEmail})`}>Ouvrir dans Gmail ↗</a>:<button className="win-button gmail-conversation-link" disabled title="Le lien Gmail sera disponible après la synchronisation du fil.">Ouvrir dans Gmail ↗</button>}
+   {t.provider==="zimbra"?null:t.gmailUrl?<a className="win-button gmail-conversation-link" href={t.gmailUrl} target="_blank" rel="noopener noreferrer" title={`Ouvrir ce fil dans Gmail (${t.accountEmail})`}>Ouvrir dans Gmail ↗</a>:<button className="win-button gmail-conversation-link" disabled title="Le lien Gmail sera disponible après la synchronisation du fil.">Ouvrir dans Gmail ↗</button>}
    <button className="icon-button" disabled={busy} title={t.priority?"Retirer la priorité":"Marquer prioritaire"} aria-label={t.priority?"Retirer la priorité":"Marquer prioritaire"} onClick={()=>void change({priority:!t.priority})}>{t.priority?"★":"☆"}</button>
    <button className="icon-button" disabled={busy} title="Marquer comme non lue" aria-label="Marquer comme non lue" onClick={()=>void change({unread:true})}>✉</button>
    <button className="win-button" disabled={busy||responseIsClosed(t.responseClassification)} title={responseIsClosed(t.responseClassification)?"Cette réponse est classée : aucune réponse commerciale n’est attendue.":undefined} onClick={()=>void change({needsReply:!t.needsReply})}>{responseIsClosed(t.responseClassification)?"✓ Classé":t.needsReply?"✓ Traité":"◷ À traiter"}</button>
@@ -116,7 +116,7 @@ function MailboxReader({id,tick,onChanged,onBack,onOpenCampaign,onOpenProspect}:
     <div>Prospect<strong>{t.name}</strong>{t.prospectId?<button className="actionlink" onClick={()=>onOpenProspect(t.prospectId!)}>Ouvrir la fiche CRM ↗</button>:<small>Contact sans fiche CRM</small>}</div>
     <div>Campagne<strong>{t.campaignName??"Sans campagne"}</strong>{t.campaignId?<button className="actionlink" onClick={()=>onOpenCampaign(t.campaignId!)}>Ouvrir la campagne ↗</button>:null}</div>
     <div>Suivi<strong>{t.followupsStoppedAt?"Relances arrêtées":t.nextFollowupAt?`Prochaine échéance : ${dateLabel(t.nextFollowupAt,true)}`:"Aucune relance prévue"}</strong></div></div></div></details>
-   <div className="reply-note" role="status">{t.syncError?`Synchronisation Gmail à vérifier : ${t.syncError}`:t.pendingSync?"Changements enregistrés · synchronisation Gmail en attente.":t.lastSyncedAt?`Gmail synchronisé le ${dateLabel(t.lastSyncedAt,true)}`:"Première synchronisation du fil en attente."}</div>
+   <div className="reply-note" role="status">{t.syncError?`Synchronisation à vérifier : ${t.syncError}`:t.pendingSync?"Changements enregistrés · synchronisation en attente.":t.lastSyncedAt?`Fil synchronisé le ${dateLabel(t.lastSyncedAt,true)}`:"Première synchronisation du fil en attente."}</div>
   </div>
  </section>;
 }
@@ -152,13 +152,13 @@ function ReplyComposer({id,detail,onSent}:{id:string;detail:MailboxDetail;onSent
    await api.mailboxSend(id,saved.current.version,t.lastMessageId,sendKey.current.key);setStatus("Réponse placée dans la file d’envoi sécurisée.");onSent();
   }catch(e){setError((e as Error).message);}finally{setSending(false);}}
  const sendState=detail.send?.status;const active=!!sendState&&!["completed","failed","cancelled"].includes(sendState);
- const sendLabel=sendState==="completed"?"✓ Réponse acceptée par Gmail.":sendState==="uncertain"?"Résultat SMTP incertain. Aucun nouvel envoi automatique ; rapprochement Gmail en cours.":sendState==="failed"?"Échec d’envoi. Le brouillon est conservé.":sendState==="cancelled"?"Envoi annulé : le fil ou une protection a changé. Le brouillon est conservé.":active?"Réponse en attente d’envoi : les plages horaires, quotas et pauses du compte restent appliqués.":"";
+ const sendLabel=sendState==="completed"?"✓ Réponse acceptée par le serveur SMTP.":sendState==="uncertain"?"Résultat SMTP incertain. Aucun nouvel envoi automatique ; rapprochement IMAP en cours.":sendState==="failed"?"Échec d’envoi. Le brouillon est conservé.":sendState==="cancelled"?"Envoi annulé : le fil ou une protection a changé. Le brouillon est conservé.":active?"Réponse en attente d’envoi : les plages horaires, quotas et pauses du compte restent appliqués.":"";
  return <section className="reply-compose" aria-label="Réponse intégrée"><div className="reply-heading"><strong>↩ Répondre à {t.name}</strong><span className="reply-from">Depuis <b>{t.accountEmail}</b></span></div>
-  {t.draftRemoteBody!==null?<div className="mail-error" role="alert">Le brouillon Gmail a été modifié. Votre texte est conservé.<details><summary>Voir le brouillon Gmail</summary><pre>{t.draftRemoteBody||"(Brouillon vide)"}</pre></details><button onClick={()=>{setBody(t.draftRemoteBody!);current.current=t.draftRemoteBody!;void persist().then(onSent).catch(()=>undefined);}}>Utiliser le brouillon Gmail</button></div>:null}
+  {t.draftRemoteBody!==null?<div className="mail-error" role="alert">Le brouillon a été modifié. Votre texte est conservé.<details><summary>Voir le brouillon</summary><pre>{t.draftRemoteBody||"(Brouillon vide)"}</pre></details><button onClick={()=>{setBody(t.draftRemoteBody!);current.current=t.draftRemoteBody!;void persist().then(onSent).catch(()=>undefined);}}>Utiliser le brouillon</button></div>:null}
   <label className="sr-only" htmlFor={`reply-${id}`}>Votre réponse</label><textarea id={`reply-${id}`} className="reply-edit" placeholder="Écrivez votre réponse ici…" value={body} maxLength={100000} disabled={sending||active} onChange={e=>setBody(e.target.value)}/>
-  <div className="reply-foot"><span className="reply-editor-hint" role="status">{status||(!dirty?(t.draftSyncedVersion===saved.current.version?"Brouillon synchronisé avec Gmail.":"Sauvegarde automatique des brouillons."):"Modifications à enregistrer…")}</span>
+  <div className="reply-foot"><span className="reply-editor-hint" role="status">{status||(!dirty?(t.draftSyncedVersion===saved.current.version?"Brouillon synchronisé avec la messagerie.":"Sauvegarde automatique des brouillons."):"Modifications à enregistrer…")}</span>
    <div className="reply-foot-right"><button className="win-button" disabled={sending||active} onClick={()=>void persist().catch(()=>undefined)}>Enregistrer</button><button className="win-button send" disabled={!body.trim()||!t.canReply||sending||active||t.draftRemoteBody!==null} onClick={()=>void send()}>{sending?"En cours…":"Envoyer ↗"}</button></div></div>
-  {!t.canReply?<div className="reply-note">{t.replyContextChanged?"La conversation Gmail a changé. Ouvrez-la dans Gmail pour vérifier le dernier échange.":"Envoi indisponible : vérifiez la pause, le compte Gmail et les exclusions dans les paramètres."}</div>:null}
+  {!t.canReply?<div className="reply-note">{t.replyContextChanged?"La conversation a changé. Ouvrez votre messagerie pour vérifier le dernier échange.":"Envoi indisponible : vérifiez la pause, le compte mail et les exclusions dans les paramètres."}</div>:null}
   {sendLabel?<p className={`reply-note ${sendState==="uncertain"?"mail-error":""}`} role="status">{sendLabel}</p>:null}
   {error?<div className="mail-error" role="alert">{error}<button onClick={()=>{saved.current={body:t.draftBody,version:t.draftVersion};setError("");setStatus("Version actualisée. Votre texte reste prêt à enregistrer.");}}>Actualiser la version enregistrée</button></div>:null}
  </section>;

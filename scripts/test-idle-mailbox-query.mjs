@@ -29,7 +29,7 @@ sql(`
   create function app.fixture_clock() returns timestamptz language sql immutable
     as $$ select '2026-11-19T08:10:00Z'::timestamptz $$;
   create table app.gmail_accounts (
-    id uuid primary key, email text, credential_id uuid, role text, status text,
+    id uuid primary key, email text, credential_id uuid, role text, status text, mail_provider text default 'gmail',
     deleted_at timestamptz, paused_at timestamptz, daily_limit integer not null default 10,
     last_sync_at timestamptz, created_at timestamptz default app.fixture_clock()
   );

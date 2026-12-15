@@ -6,7 +6,7 @@ import type { AdminIdentity } from "./auth.mts";
 import {gmailConversationUrl} from "./mailbox-url.mts";
 import {prospectionMailboxScope,prospectionLinkedMessageIds,mailboxLatestCategory,mailboxNeedsReply,mailboxWaiting} from "./mailbox-scope.mts";
 
-const summary = `t.id::text, t.account_id::text as "accountId", a.email as "accountEmail",
+const summary = `t.id::text, t.account_id::text as "accountId", a.email as "accountEmail", a.mail_provider as provider,
  t.conversation_id::text as "conversationId",t.prospect_id::text as "prospectId",
  c.campaign_id::text as "campaignId",campaign.name as "campaignName",
  coalesce(nullif(p.full_name,''),t.correspondent) as name,t.correspondent as email,
@@ -82,14 +82,14 @@ export async function listMailbox(request: Request): Promise<Response> {
    ${joins} where ${scope}`,bindings),
   sqlQuery(`select a.id::text,a.email,a.status,a.last_sync_at as "lastSyncAt",a.last_error_code as "lastErrorCode",
     coalesce(c.last_uid,0)::text as "lastUid",c.caught_up_at as "caughtUpAt"
-   from app.gmail_accounts a left join app.imap_cursors c on c.account_id=a.id and c.mailbox_name='__UNIFIED_ALL__'
+   from app.gmail_accounts a left join app.imap_cursors c on c.account_id=a.id and c.mailbox_name=case when a.mail_provider='zimbra' then 'INBOX' else '__UNIFIED_ALL__' end
    where a.deleted_at is null and a.credential_id is not null order by a.email`)
  ]);
  return json({threads:results[0],total:results[1]?.total??0,counts:results[2],accounts:results[3],page:v.page});
 }
 
 export async function mailboxDetail(id:string,request:Request):Promise<Response> {
- const row=await sqlOne<{accountEmail:string;gmailThreadId:string|null;gmailInternetMessageId:string|null}>(`select ${summary},t.draft_body as "draftBody",t.draft_version::int as "draftVersion",
+ const row=await sqlOne<{accountEmail:string;provider:string;gmailThreadId:string|null;gmailInternetMessageId:string|null}>(`select ${summary},t.draft_body as "draftBody",t.draft_version::int as "draftVersion",
   t.draft_synced_version::int as "draftSyncedVersion",t.draft_remote_body as "draftRemoteBody",
   latest.id=t.last_message_id and a.status='active' and a.paused_at is null and a.credential_id is not null and not app.is_excluded(t.correspondent)
    and exists(select 1 from app.settings where singleton and outbound_enabled and not emergency_stop) as "canReply",
@@ -105,7 +105,7 @@ export async function mailboxDetail(id:string,request:Request):Promise<Response>
   ${joins} where t.id=$1::uuid and a.deleted_at is null and ${prospectionMailboxScope}`,[id]);
  if(!row)throw new HttpError(404,"mailbox_thread_not_found","Conversation introuvable.");
  const {gmailThreadId,gmailInternetMessageId,...thread}=row;
- const gmailUrl=gmailConversationUrl(thread.accountEmail,gmailThreadId,gmailInternetMessageId);
+ const gmailUrl=thread.provider==="zimbra"?null:gmailConversationUrl(thread.accountEmail,gmailThreadId,gmailInternetMessageId);
  const before=z.string().uuid().optional().safeParse(new URL(request.url).searchParams.get("before")??undefined);
  if(!before.success)throw new HttpError(400,"invalid_query","Date de pagination invalide.");
  const messages=await sqlQuery(`select * from (
@@ -141,7 +141,7 @@ export async function mailboxMutation(id:string,action:string,request:Request,id
   const v=await parseJson(request,z.object({version:z.number().int().positive(),lastMessageId:z.string().uuid(),key:z.string().uuid()}));
   const current=await sqlOne(`select t.id from app.mailbox_threads t where t.id=$1::uuid and t.last_message_id=$2::uuid
     and t.last_message_id in (${prospectionLinkedMessageIds})`,[id,v.lastMessageId]);
-  if(!current)throw new HttpError(409,"mailbox_reply_blocked","La conversation Gmail a changé. Ouvrez-la dans Gmail pour vérifier le dernier échange.");
+  if(!current)throw new HttpError(409,"mailbox_reply_blocked","La conversation a changé. Ouvrez votre messagerie pour vérifier le dernier échange.");
   try { result=await sqlOne(`select j.id::text,j.status::text from app.mailbox_queue_reply($1::uuid,$2,$3::uuid,$4) j`,[id,v.version,v.lastMessageId,v.key]); }
   catch(error) {
    if(/mailbox_|invalid_idempotency/.test((error as Error).message))throw new HttpError(409,"mailbox_reply_blocked","Envoi non engagé : la conversation a changé, un envoi est déjà en cours ou une protection bloque ce compte. Actualisez le fil ; le brouillon est conservé.");

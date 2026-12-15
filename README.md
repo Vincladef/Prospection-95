@@ -2,14 +2,14 @@
 
 Application privée de gestion de prospection, inspirée de la maquette V53 et de son interface Windows 95. Le frontend React est hébergé sur Netlify, les fonctions serveur parlent à Neon PostgreSQL et l’authentification repose sur Neon Auth.
 
-Le dépôt ne contient ni prospect réel, ni mot de passe Gmail, ni clé d’API. Le CSV historique et le HTML V53 sont uniquement des sources de migration locales.
+Le dépôt ne contient ni prospect réel, ni mot de passe de messagerie, ni clé d’API. Le CSV historique et le HTML V53 sont uniquement des sources de migration locales.
 
 ## Fonctions principales
 
 - tableau J0–R5 avec recherche, filtres, colonnes figées, édition et validation groupée ;
-- campagnes, règles de cadence, attribution Gmail et tests A/B versionnés ;
-- coffre AES-256-GCM pour les mots de passe d’application et clés externes, avec clé maître privée dans Netlify Blobs ;
-- diagnostics de délivrabilité, comptes de réception et état BobWork sans résultat simulé ;
+- campagnes, règles de cadence, attribution Gmail ou Zimbra OVHcloud et tests A/B versionnés ;
+- coffre AES-256-GCM pour les identifiants de messagerie, avec clé maître privée dans Netlify Blobs ;
+- suivi TrulyInbox par expéditeur, saisie des relevés, historique et diagnostics de messagerie ;
 - import contrôlé CSV/JSON avec prévisualisation, dédoublonnage et campagnes forcées inactives ;
 - historique anti-recontact, exclusions, audit append-only et arrêt d’urgence ;
 - API SQL dédiée aux agents ChatGPT, sans appel OpenAI dans le backend.
@@ -24,17 +24,24 @@ React + Vite
     ▼
 Netlify Functions ─── Neon PostgreSQL
     │                 app / vault / agent_api / audit
-    ├── SMTP/IMAP Gmail
-    └── BobWork côté serveur / vérificateurs configurables
+    └── SMTP/IMAP Gmail ou Zimbra OVHcloud
 ```
 
 - `src/` : interface React et client API ;
 - `netlify/functions/` : API authentifiée et traitements serveur ;
 - `netlify/lib/` : authentification, SQL, coffre, planification et import ;
-- `db/migrations/` : dix-neuf migrations PostgreSQL additives et rejouables ;
+- `db/migrations/` : migrations PostgreSQL à appliquer dans l’ordre ;
 - `docs/` : contrats des agents et procédures d’exploitation.
 
-Contrats et exploitation : [agent de prospection](AGENT_PROSPECTION.md), [agent de délivrabilité](AGENT_DELIVRABILITE.md) et [guide d’exploitation](docs/OPERATIONS.md).
+Contrats et exploitation — [agent de prospection](AGENT_PROSPECTION.md), [agent de délivrabilité](AGENT_DELIVRABILITE.md) et [guide d’exploitation](docs/OPERATIONS.md).
+
+## Boîtes mail et délivrabilité
+
+Dans **Paramètres → Comptes mail**, ajoute une boîte existante, règle ses limites puis teste sa connexion. L’adresse et le fournisseur sont liés à son historique. Pour une nouvelle identité, crée un autre compte.
+
+Dans **Délivrabilité**, consulte les mesures par boîte, leur date, leur source et la période couverte. La saisie manuelle fonctionne sans clé TrulyInbox. Les journées UTC terminées et les relevés glissants restent séparés. Les anciens diagnostics sont accessibles dans **Archives et changements de suivi**.
+
+La connexion à TrulyInbox, son préchauffage et la collecte automatisée sont externes au CRM. [Voir la procédure d’exploitation](docs/OPERATIONS.md#suivi-trulyinbox).
 
 ## Développement local
 
@@ -60,7 +67,6 @@ La variable `DATABASE_URL` doit viser une branche Neon de développement. N’ap
 | --- | --- | --- | --- |
 | `VITE_NEON_AUTH_URL` | Builds | non | URL publique de Neon Auth |
 | `DATABASE_URL` | Functions | oui | connexion PostgreSQL poolée |
-| `BOBWORK_API` | Functions | oui | clé de lecture de l’API officielle BobWork |
 | `NEON_AUTH_JWKS_URL` | Functions | non | validation locale des JWT |
 | `ADMIN_EMAIL` | Functions | non | unique administrateur autorisé |
 | `APP_BASE_URL` | Functions | non | URL canonique du site |
@@ -101,4 +107,4 @@ Avant le premier déploiement fonctionnel : valider les migrations sur une branc
 - un résultat inconnu reste inconnu : l’interface ne fabrique ni connexion, ni délivrabilité, ni envoi ;
 - une acceptation SMTP incertaine passe en revue manuelle, sans nouvelle tentative automatique.
 
-Le tracking d’ouverture/clic est disponible pour les futurs emails : liens et pixel signés, clé privée Netlify Blobs et observations en base sans IP ni agent utilisateur brut. Une ouverture reste un signal technique potentiellement bruité par les proxys d’images. L’alias des brouillons, BobWork, TinyFish et le parcours réel d’un futur email suivi exigent toujours une recette avec les comptes autorisés avant d’être annoncés opérationnels.
+Le tracking d’ouverture/clic est disponible pour les futurs emails : liens et pixel signés, clé privée Netlify Blobs et observations en base sans IP ni agent utilisateur brut. Une ouverture reste un signal technique potentiellement bruité par les proxys d’images. L’alias des brouillons Gmail, les échanges Zimbra, TinyFish et le parcours réel d’un futur email suivi exigent toujours une recette avec les comptes autorisés avant d’être annoncés opérationnels.

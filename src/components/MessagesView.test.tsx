@@ -120,7 +120,7 @@ describe("MessagesView statuses", () => {
 
   it.each([
     ["scheduled", "Réponse programmée · 3/3", "Validés", "status-scheduled"],
-    ["draft_created", "Brouillon Gmail prêt · 3/3", "Expédiés / réponses", "status-received"],
+    ["draft_created", "Brouillon prêt · 3/3", "Expédiés / réponses", "status-received"],
     ["failed", "Réponse · erreur", "À vérifier", "status-failed"],
   ])("keeps reply phase %s visible in the matching filter", (state,label,filter,color) => {
     renderMessages({...baseProspect,messageStatus:"received",hasOutboundMessages:true,

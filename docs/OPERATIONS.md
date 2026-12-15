@@ -97,7 +97,6 @@ Une branche Neon temporaire doit toujours précéder une migration de la branche
 | --- | --- | --- | --- |
 | `VITE_NEON_AUTH_URL` | Builds | publique | configurée |
 | `DATABASE_URL` | Functions | secrète | configurée avec `prospection95_runtime`, rôle applicatif restreint |
-| `BOBWORK_API` | Functions | secrète | clé BobWork, jamais transmise au navigateur |
 | `NEON_AUTH_JWKS_URL` | Functions | publique | configurée |
 | `ADMIN_EMAIL` | Functions | non secrète | configurée |
 | `APP_BASE_URL` | Functions | publique | configurée |
@@ -114,10 +113,10 @@ La clé AES de 32 octets est créée automatiquement après la première connexi
 
 ## Migrations Neon
 
-Les dix-neuf migrations sont additives et s'appliquent dans l'ordre lexical. Procédure :
+Les migrations sont additives et s'appliquent dans l'ordre lexical. Procédure :
 
 1. créer une branche enfant de la branche principale ;
-2. appliquer `db/migrations/001_...` à `019_...` avec le propriétaire de cette branche ;
+2. appliquer uniquement les migrations manquantes de `db/migrations` avec le propriétaire de cette branche ;
 3. exécuter toutes les assertions de `db/verify.sql` ;
 4. inspecter le diff de schéma ;
 5. obtenir l'accord explicite du propriétaire ;
@@ -173,16 +172,24 @@ Toutes les campagnes importées restent `inactive` avec `imported_disabled=true`
 
 Le CRM transmis a été uniquement prévisualisé localement pendant le développement : aucune donnée réelle n'a été ajoutée au dépôt ni à Neon.
 
-## Ajouter les comptes Gmail
+## Ajouter une boîte mail
 
-Prérequis : HTTPS et utilisateur Neon Auth correspondant à `ADMIN_EMAIL`. Le coffre est initialisé automatiquement à la première connexion.
+1. Dans **Paramètres → Comptes mail**, ajouter une boîte existante. Choisir le fournisseur, le rôle et le nom affiché. Les identifiants sont chiffrés dans le coffre du serveur.
+2. Pour Gmail, créer un mot de passe d’application Google avec la validation en deux étapes. Pour Zimbra OVHcloud, saisir le mot de passe de la boîte sans modifier les espaces. Ne jamais saisir de mot de passe TrulyInbox dans le CRM.
+3. Définir les plafonds de prospection, jours, horaires et fuseau. Le plafond temporaire s’applique jusqu’à sa modification explicite. Le préchauffage distant est indépendant de ce plafond.
+4. Choisir le suivi local et renseigner l’état observé chez TrulyInbox. Enregistrer, puis tester SMTP et IMAP. Une rotation du mot de passe nécessite un nouveau test. Un compte suspendu conserve sa suspension.
+5. Pour une recette autorisée, envoyer un message de test vers une boîte de contrôle et répondre. Vérifier la réception des deux côtés et les en-têtes SPF, DKIM et DMARC. Un accord SMTP atteste seulement l’acceptation par le serveur.
 
-1. Activer la validation en deux étapes du compte Google.
-2. Créer un mot de passe d'application dédié.
-3. Dans **Paramètres → Comptes Gmail**, choisir le rôle : expéditeur, Gmail principal ou boîte de test.
-4. Saisir adresse, identité, mot de passe, limite et calendrier.
-5. Lancer le test SMTP / IMAP et vérifier l'affichage vert des deux connexions. Le test d'envoi manuel reste un diagnostic distinct, vers l'adresse saisie.
-6. Vérifier la date IMAP et les éventuels codes d'erreur.
+| Fournisseur | SMTP avec TLS implicite | IMAP avec TLS implicite |
+| --- | --- | --- |
+| Gmail | `smtp.gmail.com` · 465 | `imap.gmail.com` · 993 |
+| Zimbra OVHcloud | `smtp.mail.ovh.net` · 465 | `imap.mail.ovh.net` · 993 |
+
+Le nom d’utilisateur est l’adresse complète. Les serveurs sont imposés par le type d’identifiant. Le changement d’adresse ou de fournisseur passe par une nouvelle fiche pour conserver la correspondance avec les fils, les campagnes et les relevés. La suppression d’une fiche est logique et annule les envois en attente de ce compte.
+
+Zimbra utilise ses propres dossiers Envoyés et Brouillons. Les opérations utilisent les dossiers IMAP spéciaux ou les noms standard `Sent`, `Drafts` et `Archive`. Si le dossier Archive manque, vérifier le classement dans le webmail. Les brouillons Zimbra restent dans la boîte expéditrice.
+
+### Centralisation Gmail
 
 Dans le Gmail principal, configurer manuellement :
 
@@ -207,23 +214,16 @@ Cette recette ne peut pas être remplacée par un test unitaire :
 
 Le backend IMAP positionne les en-têtes RFC mais ne peut pas garantir à lui seul le fil ou l'alias sélectionné par l'interface Gmail. Si ce test échoue, conserver la demande en attente et prévoir un consentement OAuth Gmail API explicite ; un mot de passe d'application ne donne pas accès à l'API REST Gmail.
 
-## BobWork et vérificateurs
+## Suivi TrulyInbox
 
-La clé BobWork est la variable Netlify secrète `BOBWORK_API`, limitée aux Functions. Aucun champ BobWork n’est affiché dans **Tests & réception** et la clé n’est jamais envoyée au navigateur ni stockée dans Neon.
+Dans **Comptes mail**, cliquer sur la ligne TrulyInbox d’une adresse pour choisir son suivi. Une ancienne demande de vérification d’arrêt reste visible jusqu’à confirmation explicite. Vérifier cet arrêt dans le service concerné avant de cocher la case. Les commandes locales ne démarrent et n’arrêtent aucun préchauffage externe.
 
-L’adaptateur utilise uniquement le contrat officiel disponible en lecture : `GET /mailboxes`, `GET /stats` et `GET /domains`, avec authentification Bearer. Les boîtes sont rapprochées des comptes Gmail ; les statistiques et domaines assainis sont exposés aux agents par `agent_api.bobwork_latest_resources`. Le worker `sync-bobwork` s’exécute toutes les six heures ; **Comptes Gmail → Détails de délivrabilité → Actualiser les mesures BobWork** déclenche la même lecture immédiatement.
+La rubrique **Délivrabilité** sépare l’état déclaré, l’horodatage du dernier relevé et le plafond commercial appliqué. « Connectée » ne permet pas de déduire que le préchauffage est actif. Une mesure absente reste inconnue.
 
-Le champ BobWork `ready_for_outbound` reste une observation du préchauffage. Une valeur `false` ne suspend pas le compte Prospection 95 et ne remplace pas les garde-fous effectifs : statut du compte, pause explicite, vérifications SMTP/IMAP, incidents, quotas et horaires. L’agent commercial ne doit donc pas en faire un blocage autonome.
-
-Après configuration ou rotation de la variable :
-
-1. publier un nouveau déploiement Netlify, les variables étant figées par déploiement ;
-2. déclencher **Actualiser les mesures BobWork** ;
-3. vérifier une réponse réelle et la date `observed_at` ;
-4. comparer les boîtes renvoyées aux comptes Gmail ;
-5. conserver `unknown` pour toute propriété absente.
-
-L’intégration ne modifie jamais BobWork et ne change aucun paramètre de préchauffage automatiquement. TinyFish reste dans la planification ChatGPT, jamais dans Netlify.
+- **Saisir les statistiques visibles** enregistre une observation du tableau de bord avec sa période. Les périodes peuvent se chevaucher et ne se cumulent jamais.
+- **Ajouter un relevé manuel** enregistre une journée UTC terminée. En cas de doublon avec une ancienne mesure API, cette dernière garde la priorité dans les totaux. Le taux de spam utilise le total des spams divisé par le total des envois.
+- **Archives et changements de suivi** donne accès aux mesures historiques BobWork, aux résultats des tests de placement et aux changements de mode. Les diagnostics complémentaires restent accessibles séparément.
+- Les plafonds et décisions antérieurs restent en vigueur. Aucune mesure TrulyInbox ne commande directement les campagnes. Les contrôles SMTP et IMAP restent indépendants du suivi.
 
 ## Suivi signé des ouvertures et des clics
 
@@ -265,7 +265,7 @@ Avant de désactiver l'arrêt d'urgence :
 
 - résoudre les travaux `uncertain` et les incidents sérieux ;
 - vérifier les exclusions et l'historique global ;
-- vérifier chaque compte, quota, horaire et état BobWork réellement disponible ;
+- vérifier chaque compte, quota, horaire et état déclaré du suivi TrulyInbox ;
 - contrôler les campagnes actives et l'approbation des messages ;
 - effectuer la recette de réponse juste avant relance ;
 - saisir une raison de reprise dans l'interface.
@@ -313,7 +313,7 @@ Retour arrière applicatif : republier le dernier déploiement Netlify sain ou r
 
 ## Limites à ne pas masquer
 
-- Aucun brouillon/alias, BobWork ou parcours TinyFish réel ne doit être considéré comme validé sans recette avec les identifiants utilisateur.
+- Aucun brouillon/alias, échange Zimbra ou parcours TinyFish réel ne doit être considéré comme validé sans recette avec les identifiants utilisateur.
 - Le coffre dépend du store privé Netlify Blobs ; ne jamais supprimer `prospection95-vault-keys` tant que des identifiants existent dans Neon.
 - Le suivi d'ouverture/clic est instrumenté et signé, mais une recette réelle sur un futur email de campagne reste nécessaire ; les ouvertures peuvent être bruitées par les proxys et scanners.
 - Les métriques A/B reposent sur les événements présents ; aucune conclusion statistique automatique n'est fabriquée.
@@ -330,7 +330,7 @@ Retour arrière applicatif : republier le dernier déploiement Netlify sain ou r
 - [ ] Gmail principal + expéditeur de test, IMAP réel ;
 - [ ] J0 de test, réponse, arrêt des relances, brouillon, alias/fil, envoi manuel et réconciliation `\Sent` ;
 - [ ] diagnostic de test idempotent et rapport sourcé ;
-- [ ] BobWork réel ou état explicitement inconnu ;
+- [ ] état TrulyInbox déclaré ou inconnu, séparation des totaux et des périodes glissantes ;
 - [ ] concurrence, quota, résultat SMTP incertain et arrêt d'urgence ;
 - [ ] autorisation serveur, autorisation Neon et pause générale cohérentes avec la décision actuelle du propriétaire.
 
@@ -400,42 +400,16 @@ Le suivi des ouvertures et clics était déjà activé par défaut dans l'interf
 la création CRM est alignée sur ce défaut. Un choix explicite de désactivation
 reste respecté et aucune campagne existante ne voit son suivi modifié.
 
-## Confirmation de configuration BobWork
-
-L'assistant Gmail propose Connexion, Limites, Warm-up BobWork puis Vérification.
-Le lien ouvre `https://emailwarmup.bobwork.ai/app` dans un nouvel onglet. La case
-« J’ai connecté cette boîte mail à BobWork » est conservée dans
-`bobwork_setup_confirmed` et reste modifiable. Elle est facultative et ne change
-ni les quotas ni les autorisations d'envoi ; les mesures et l'état technique
-BobWork restent issus de la synchronisation réelle, indépendamment de cette case.
-
 ## Délivrabilité et budget IA
 
-L'indice est une estimation ChatGPT documentée, basée sur les observations Neon
-(BobWork, tests externes et SMTP), pas une moyenne ni un score BobWork supposé.
-Sans évaluation, le CRM affiche Non évalué ; les mesures brutes restent visibles.
-Si une décision récente ne chiffre pas l’indice, la dernière note numérique
-disponible reste affichée avec sa date et la mention explicite « historique ».
-Elle n’est ni recalculée ni présentée comme l’évaluation actuelle. Sans ancienne
-note, une décision sans score apparaît « Non chiffré » ; le taux BobWork courant
-reste affiché séparément. Les plafonds utilisent toujours la décision actuelle.
+L’indice affiché sur chaque compte reste une estimation datée. Une décision récente sans note conserve la dernière note connue avec la mention « historique ». Le score de santé TrulyInbox est présenté séparément, dans les relevés.
 
-Les détails du compte proposent un graphique interactif des snapshots BobWork :
-taux de spam déclaré, envois et erreurs sur sept jours glissants. Les périodes
-7 jours, 30 jours et historique sont disponibles (180 jours, 1 000 observations
-maximum par compte). Les observations de même date sont dédupliquées ; seules
-les métriques numériques autorisées sont transmises au navigateur, sans payload
-BobWork brut. Les absences restent inconnues, interrompent la courbe et ne sont
-jamais remplacées par zéro. Une mesure isolée n’est pas présentée comme une
-tendance. La navigation par curseur ou survol donne la date et la valeur exacte.
 Les dix dernières décisions et leurs raisons sont affichées sur chaque compte ;
 l'historique complet est immuable dans `app.deliverability_decisions`.
 
 Le budget IA est indépendant des plafonds utilisateur. Sans décision, les anciens
 plafonds continuent de s'appliquer. Les décisions sont sérialisées par compte,
-idempotentes et protégées par le dernier identifiant attendu. Les références
-aux preuves sont contrôlées et les derniers BobWork et rapport externe disponibles
-sont obligatoires dans le contexte fourni. Aucun seuil de décision n'est imposé.
+idempotentes et protégées par le dernier identifiant attendu. Le contrat historique des décisions conserve ses exigences de preuves, dont la dernière observation BobWork lorsqu’elle existe. Son évolution relève de la prochaine étape dédiée aux agents.
 Le moteur applique les plafonds à la réservation et recontrôle le volume avant
 SMTP, sans lever les pauses manuelles ou globales. Une hausse peut reprendre
 une suspension budgétaire IA ; elle ne modifie pas les plafonds du propriétaire.
@@ -810,114 +784,14 @@ le JavaScript compilé contient l'URL publique attendue et que les fichiers publ
 correspondent aux artefacts contrôlés. La branche et le chemin Neon Auth doivent
 rester ceux de la production afin de conserver l'identité et les sessions.
 
-## Placement sur boîtes témoins
+## Transition vers TrulyInbox · migration 055
 
-Le panneau **Tests & réception** présente le taux de spam sur 7, 30 ou
-90 jours, le nombre de tests, la couverture par messagerie et l’état des
-diagnostics. Les classifications publiques d’Email Spam Tester passent par
-GMass. Utiliser uniquement le message technique généré par le backend.
-Le propriétaire peut consentir à un test unique ou autoriser les tests
-techniques de l’agent pour un fournisseur. Les deux autorisations se
-renseignent séparément.
+La migration garde les identifiants de `app.gmail_accounts`, les secrets chiffrés et les tables historiques. Les anciens modes BobWork et Email Spam Tester passent à `off`. Le suivi reste désactivé jusqu’au choix du propriétaire. La migration ne modifie ni le statut d’expédition, ni les pauses, ni les limites. Aucune boîte externe n’est créée.
 
-Le worker `sync-placement` partage les créneaux Neon de trente minutes.
-Il traite jusqu’à trois travaux dus et relit les rapports avec leur référence
-stockée en privé. Après un SMTP accepté, une première lecture peut avoir
-lieu dans le même réveil si le délai du fournisseur le permet. Une allocation ambiguë ou un SMTP ambigu ne déclenche
-aucun renvoi automatique. Les délais de l’API et le plafond journalier de
-placement sont suivis par service. Le cap local du test est de 40 boîtes.
-Le worker planifie les échéances Email Spam Tester par compte à partir du
-créneau de 8 h Europe/Paris. La cible par défaut est de trois tests par
-semaine, week-end compris. Le réglage du compte et les ajustements motivés
-à durée limitée sont exposés dans **Tests & réception**. Le quota de vingt
-créations de placement par IP est calculé par journée UTC. Les tests
-ponctuels et récurrents utilisent la même capacité. Le worker applique les
-jours et plages d’envoi du compte aux diagnostics automatiques Inbox Check.
-Le prochain travail dû est mémorisé dans Netlify Blobs. Une demande de test
-ou une modification de fréquence invalide ce repère. Une vérification au
-plus tard après quatre heures rattrape une invalidation manquée.
-Les commandes d’envoi commercial et les autorisations globales gardent leur
-rôle. Pour suspendre les nouveaux contrôles, mettre
-`PLACEMENT_DIAGNOSTICS_ENABLED=false` dans les Variables Functions de Netlify.
+Le contrôle `db/tests/055_mail_accounts.sql` s’exécute sur branche jetable. Vérifier les volumes d’historique, les pauses et les plafonds avant et après. Le contrôle de la file dans `db/verify.sql` identifie les opérations de la transaction de migration, même si d’autres envois sont déjà planifiés.
 
-## Modes de délivrabilité par adresse · migration 053
+Les fonctions Netlify restantes comprennent quatre traitements planifiés, pour les envois, les boîtes, les brouillons et la messagerie unifiée. Les clés des anciennes intégrations ne sont plus lues. Les anciennes tables de placement et de préchauffage restent consultables. Aucun appel vers TrulyInbox, Kernel ou ChatGPT n’est effectué depuis l’application.
 
-Dans Comptes Gmail, cliquer sur le mode de l’adresse. Le choix agit sur la
-collecte locale et la file de placement. Les limites, pauses commerciales et
-fréquences enregistrées sont conservées. Les expéditeurs existants restent en
-mode Email Spam Tester. Une ancienne déclaration BobWork ou un dernier état
-actif invite à vérifier l’arrêt. Cette indication ne prouve aucune activité.
-Un changement annule les réservations locales en attente. Un SMTP déjà accepté
-ou incertain peut encore produire un résultat, sans nouvel envoi.
+La lecture des relevés utilise `GET /api/trulyinbox?account=<uuid>&days=30`, sous authentification administrateur. Les écritures manuelles utilisent `POST /api/trulyinbox/<uuid>` pour les journées et `POST /api/trulyinbox/<uuid>/report` pour les observations. Les premières sont uniques par compte, date et source. Les secondes ont une clé de reprise UUID, un horodatage, une période et des mesures validées. Une observation manuelle réutilise la table historique `app.truly_kernel_reports` avec `run_id` nul et l’identifiant du compte comme rattachement. Elle ne requiert ni profil navigateur ni accès à un service externe.
 
-Pour quitter un préchauffage, utiliser la commande explicite de pause, ou
-vérifier le compte sur le site puis confirmer la pause. La commande agit
-immédiatement, même en cas d’annulation ultérieure de l’édition. À défaut de
-confirmation, le suivi peut être désactivé et l’arrêt reste à vérifier avant de
-choisir un autre préchauffage. Les activations et les plafonds externes restent
-chez les fournisseurs. L’arrêt d’urgence de Prospection 95 protège ses propres
-envois. Il faut aussi interrompre les préchauffages externes chez le fournisseur.
-
-- BobWork conserve son accès serveur et la synchronisation groupée toutes les
-  six heures si au moins une adresse l’utilise. Vérifier les places et les
-  conditions du compte sur [BobWork](https://emailwarmup.bobwork.ai/api).
-- L’[offre gratuite TrulyInbox](https://www.trulyinbox.com/pricing/) prévoit une
-  boîte et dix messages quotidiens. La [documentation v2](https://dev.trulyinbox.com/docs/migration)
-  exclut l’API du gratuit. Après connexion Google chez TrulyInbox, saisir
-  les journées UTC complètes dans Tests & réception. Un relevé manuel reste
-  distinct du relevé API. Le total privilégie l’API en cas de doublon.
-- Si l’offre donne accès à l’API, renseigner l’espace numérique et la clé v2
-  individuelle dans le formulaire sécurisé. Les droits `accounts:read` et
-  `analytics:read` permettent de vérifier l’adresse et de lire le
-  [rapport de trente jours](https://dev.trulyinbox.com/docs/reports/account-stats).
-  Le droit `warmup:manage` est facultatif pour la [pause](https://dev.trulyinbox.com/docs/warmup/pause).
-  Le worker existant `sync-bobwork` relève les journées terminées une fois
-  par jour UTC, par lots de vingt comptes, quatre lectures simultanées.
-  Les quotas retardent la prochaine lecture. Une erreur de droits, de formule
-  ou d’identité bloque les lectures automatiques jusqu’à une nouvelle validation
-  de la clé. Retirer la clé dans l’éditeur la retire du service local. Pour
-  la révoquer chez TrulyInbox, utiliser aussi son espace de gestion.
-
-Recette sur une branche isolée avec `db/tests/050_placement_checks.sql` à
-`db/tests/053_deliverability_modes.sql`, puis `db/verify.sql`. Pour un retour
-arrière, privilégier la désactivation locale par adresse. Conserver la migration
-et le filtrage BobWork du worker. Un ancien worker lit toutes les boîtes.
-
-## Profil Kernel par boîte TrulyInbox · migration 054
-
-Les [conditions TrulyInbox, § 5](https://www.trulyinbox.com/terms/) réservent
-l’accès automatisé à leur API. Par défaut, le propriétaire utilise le navigateur
-interactif et reporte lui-même les chiffres. La création d’un profil ne vaut
-ni autorisation de lecture ni confirmation d’une session valide.
-
-1. Dans Comptes Gmail, modifier la délivrabilité et choisir TrulyInbox.
-   Copier le prompt dans une conversation ChatGPT privée avec le connecteur
-   Kernel-TrulyInbox. Vérifier que la vue de contrôle ouvre directement [la connexion TrulyInbox](https://my.trulyinbox.com/login), puis vérifier
-   la boîte et confirmer la fin de la connexion. Le profil contient les données
-   de session. Protéger l’accès à l’organisation Kernel et au lien temporaire.
-2. Enregistrer uniquement l’identifiant du profil dédié dans l’application.
-   Dans Tests & réception, saisir les statistiques d’une seule période.
-   Les instantanés manuels ou Kernel ne s’ajoutent jamais aux totaux quotidiens.
-3. Seulement sur dérogation explicite de TrulyInbox, cocher la confirmation et
-   renseigner sa date de fin incluse (Paris). La tâche ChatGPT existante lit les
-   échéances en lot. La base réserve au plus un passage par période de sept jours
-   civils et par association. Une clé API configurée désactive cette lecture.
-   Le mandat actif figure dans [le contrat de l’agent](../AGENT_DELIVRABILITE.md).
-4. Une demande de connexion, une mauvaise boîte, un accès restreint ou un
-   connecteur manquant suspendent les tentatives. Résoudre le problème puis
-   réutiliser le prompt du même profil et confirmer le rétablissement dans
-   l’application. Une réservation interrompue devient caduque après deux heures.
-   Les erreurs transitoires attendent l’échéance hebdomadaire suivante.
-
-Décocher l’autorisation pour arrêter les lectures ou effacer l’identifiant pour
-dissocier le profil. Le changement de mode annule l’autorisation. L’historique
-reste en base. Pour révoquer une session à la source, intervenir également dans
-TrulyInbox et Kernel. Voir la documentation sur les [profils persistants](https://www.kernel.sh/docs/browsers/profiles/save-and-reuse)
-et la [vue de contrôle](https://www.kernel.sh/docs/browsers/live-view).
-
-Appliquer 054 avant le code applicatif et la mise à jour de la tâche existante.
-Sur branche temporaire, exécuter `db/tests/054_truly_kernel.sql` et
-`db/verify.sql`. Comparer la file sortante avant et après lorsque des travaux
-existaient déjà. Pour revenir en arrière, restaurer le mandat précédent, retirer
-les autorisations dans l’interface et restaurer le déploiement précédent.
-Conserver la migration et l’historique.
+Pour revenir à une version applicative antérieure, contrôler sa compatibilité avec la contrainte de mode avant publication. Garder les anciennes synchronisations désactivées et préserver les nouvelles données. Toute restauration de base passe d’abord par une branche isolée.

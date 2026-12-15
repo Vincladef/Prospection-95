@@ -5,18 +5,18 @@ vi.mock("../credentials.mts",()=>({readCredential:async()=>({kind:"gmail_sender"
 vi.mock("imapflow",()=>({ImapFlow:class{connect=m.connect;close=m.close;list=m.list;getMailboxLock=m.lock;search=m.search;fetchOne=m.fetchOne;fetch=m.fetch;append=m.append;messageFlagsRemove=m.remove;messageFlagsAdd=m.add;messageDelete=m.del;}}));
 vi.mock("mailparser",()=>({simpleParser:m.parse}));
 vi.mock("nodemailer",()=>({default:{createTransport:()=>({sendMail:m.compile})}}));
-import {draftHash,gmailThreadState,syncMailboxDraft} from "../mailbox-gmail.mts";
+import {draftHash,mailThreadState,syncMailboxDraft} from "../mailbox-imap.mts";
 const input={mode:"save" as const,fromEmail:"sender@example.test",credentialId:"secret-id",recipient:"prospect@example.test",subject:"Re: Sujet",text:"Bonjour",messageId:"",inReplyTo:"<parent@test>",references:[],version:2,threadId:"thread",previousId:null,previousHash:null};
 beforeEach(()=>{vi.resetAllMocks();m.list.mockResolvedValue([{path:"[Gmail]/Tous",specialUse:"\\All"},{path:"[Gmail]/Brouillons",specialUse:"\\Drafts"}]);m.lock.mockResolvedValue({release:m.release});m.search.mockResolvedValue([]);m.compile.mockResolvedValue({message:Buffer.from("MIME fixture")});m.append.mockResolvedValue({uid:8});m.del.mockResolvedValue(true);});
 it("archives through Gmail labels and rechecks the whole thread",async()=>{
  m.search.mockResolvedValue([5,6]);m.remove.mockResolvedValue(true);
  m.fetch.mockImplementation(async function*(){yield {flags:new Set(["\\Seen"]),labels:new Set(["\\Sent"])};yield {flags:new Set(),labels:new Set()};});
- expect(await gmailThreadState({email:input.fromEmail,credentialId:input.credentialId,threadId:"99",identifiers:[],action:"archive",value:true})).toEqual({unread:true,archived:true,threadId:"99"});
+ expect(await mailThreadState({email:input.fromEmail,credentialId:input.credentialId,threadId:"99",identifiers:[],action:"archive",value:true})).toEqual({unread:true,archived:true,threadId:"99"});
  expect(m.remove).toHaveBeenCalledWith("5,6",["\\Inbox"],{uid:true,useLabels:true});expect(m.release).toHaveBeenCalled();expect(m.close).toHaveBeenCalled();
 });
 it("refuses incomplete flag snapshots",async()=>{
  m.search.mockResolvedValue([5,6]);m.fetch.mockImplementation(async function*(){yield {flags:new Set(),labels:new Set()};});
- await expect(gmailThreadState({email:input.fromEmail,credentialId:input.credentialId,threadId:"99",identifiers:[]})).rejects.toThrow("snapshot_incomplete");
+ await expect(mailThreadState({email:input.fromEmail,credentialId:input.credentialId,threadId:"99",identifiers:[]})).rejects.toThrow("snapshot_incomplete");
 });
 it("appends a stable draft in the French special folder and preserves reply headers",async()=>{
  const result=await syncMailboxDraft(input);expect(result.messageId).toContain("mailbox-draft-thread-v2");

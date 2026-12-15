@@ -84,9 +84,10 @@ export function handleError(error: unknown, requestId?: string): Response {
     );
   }
   const pg = error as { code?: string; constraint?: string };
-  if (pg?.code === "23505" && pg.constraint==="gmail_accounts_kernel_profile_id_key") {
-    return json({error:"kernel_already_linked",message:"Ce profil Kernel est déjà associé à une autre adresse.",requestId},409);
-  }
+  if (pg?.code === "23505" && pg.constraint === "gmail_accounts_email_active_uq")
+    return json({error:"duplicate_address",message:"Cette adresse est déjà configurée.",requestId},409);
+  if (pg?.code === "23505" && pg.constraint === "gmail_accounts_single_primary_uq")
+    return json({error:"duplicate_primary",message:"Une boîte principale existe déjà.",requestId},409);
   if (pg?.code === "23505") {
     return json(
       { error: "conflict", message: "Cette opération existe déjà.", requestId },

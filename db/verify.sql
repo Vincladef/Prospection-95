@@ -31,7 +31,7 @@ SELECT to_regnamespace('app') IS NOT NULL
    AND to_regnamespace('agent_api') IS NOT NULL
    AND to_regnamespace('audit') IS NOT NULL AS all_schemas_exist;
 
-SELECT count(*) = 54 AS all_migrations_registered
+SELECT count(*) = 55 AS all_migrations_registered
 FROM app.schema_migrations
 WHERE version IN (
   '001_foundation',
@@ -87,7 +87,8 @@ WHERE version IN (
   '051_daily_placement_schedule',
   '052_placement_account_cadence',
   '053_deliverability_modes',
-  '054_truly_kernel'
+  '054_truly_kernel',
+  '055_mail_accounts'
 );
 
 SELECT EXISTS (
@@ -174,8 +175,9 @@ WHERE table_schema = 'app'
   );
 
 SELECT NOT EXISTS (
-  SELECT 1 FROM app.outbox_jobs
-  WHERE status IN ('pending','scheduled','reserved','running')
+  -- A live database may already have scheduled campaigns. Check the migration transaction.
+  SELECT 1 FROM app.outbox_jobs j JOIN app.schema_migrations m ON j.xmin=m.xmin
+  WHERE m.version='055_mail_accounts'
 ) AS migration_created_no_outbound_work;
 
 SELECT to_regclass('app.tracking_events') IS NOT NULL
@@ -464,3 +466,11 @@ SELECT NOT has_table_privilege('prospection95_agent','app.truly_kernel_reports',
    AND NOT has_function_privilege('prospection95_crm','agent_api.claim_truly_kernel(uuid,uuid)','EXECUTE')
    AND has_function_privilege('prospection95_agent','agent_api.record_truly_kernel(uuid,uuid,text,text,jsonb)','EXECUTE')
    AS truly_kernel_scope_guarded;
+
+SELECT NOT EXISTS(SELECT 1 FROM app.gmail_accounts WHERE delivery_mode NOT IN ('off','trulyinbox')
+  OR mail_provider NOT IN ('gmail','zimbra'))
+  AND NOT EXISTS(SELECT 1 FROM app.placement_services WHERE automatic_enabled)
+  AND NOT EXISTS(SELECT 1 FROM app.placement_checks WHERE status IN ('queued','allocating','sending','observing'))
+  AND NOT has_table_privilege('prospection95_agent','app.gmail_accounts','SELECT')
+  AND NOT has_table_privilege('prospection95_crm','app.truly_daily','INSERT')
+  AS mail_transition_guarded;

@@ -1,6 +1,10 @@
 # Schéma Lakebase Postgres
 
-Le dossier contient vingt-six migrations additives, rejouables et sans données métier embarquées. Elles doivent être appliquées dans l’ordre lexical.
+Appliquer les migrations manquantes dans l’ordre lexical, en consultant d’abord `app.schema_migrations`.
+
+La migration 055 conserve la table historique des comptes et y ajoute le fournisseur Gmail ou Zimbra, le statut TrulyInbox déclaré et sa date. Voir [le guide de transition](../docs/OPERATIONS.md#transition-vers-trulyinbox--migration-055).
+
+## Migrations initiales
 
 1. `001_foundation.sql` : rôles, schémas, paramètres, campagnes, comptes publics, prospects, anti-recontact et coffre chiffré.
 2. `002_messaging.sql` : versions de messages, conversations, SMTP/IMAP, file d’envoi, baux et brouillons.

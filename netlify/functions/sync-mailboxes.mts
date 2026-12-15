@@ -29,7 +29,8 @@ async function claimMailbox(interactive: boolean, visited: string[]): Promise<Cl
       from app.gmail_accounts a
       cross join lateral (
         select mailbox_name from (values ('INBOX'), ('__SENT__'), ('__LIVE_ALL__'), ('__LIVE_SENT__'), ('__UNIFIED_ALL__')) boxes(mailbox_name)
-        where boxes.mailbox_name in ('INBOX','__UNIFIED_ALL__') or a.role in ('sender','primary')
+        where (boxes.mailbox_name in ('INBOX','__UNIFIED_ALL__') or a.role in ('sender','primary'))
+          and (a.mail_provider='gmail' or boxes.mailbox_name not in ('__UNIFIED_ALL__','__LIVE_ALL__'))
       ) box
       left join app.imap_cursors c on c.account_id = a.id and c.mailbox_name = box.mailbox_name
       where a.deleted_at is null and a.status in ('active','suspended')

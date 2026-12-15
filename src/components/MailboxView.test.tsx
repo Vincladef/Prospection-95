@@ -12,7 +12,7 @@ it.each([["negative","− Refus"],["positive","+ Réponses positives"]])("opens 
  vi.mocked(api.mailbox).mockResolvedValue({...page,counts:{...page.counts,negative:2,positive:3}});
  renderView();await screen.findByRole("textbox",{name:"Votre réponse"});
  fireEvent.change(screen.getByLabelText("Filtrer les conversations par campagne"),{target:{value:"campaign-1"}});
- fireEvent.change(screen.getByLabelText("Filtrer les conversations par adresse Gmail"),{target:{value:"account-1"}});
+ fireEvent.change(screen.getByLabelText("Filtrer les conversations par adresse mail"),{target:{value:"account-1"}});
  const button=screen.getByRole("button",{name:new RegExp(label.replace('+','\\+'))});fireEvent.click(button);
  await waitFor(()=>{const params=vi.mocked(api.mailbox).mock.calls.at(-1)![0];
   expect(params.get("folder")).toBe(folder);expect(params.get("campaign")).toBe("campaign-1");expect(params.get("account")).toBe("account-1");});
@@ -70,7 +70,7 @@ it("disables the Gmail shortcut when no reliable conversation link exists yet",a
 it("combines campaign and Gmail filters instead of clearing one",async()=>{
  renderView();await screen.findByRole("textbox",{name:"Votre réponse"});
  fireEvent.change(screen.getByLabelText("Filtrer les conversations par campagne"),{target:{value:"campaign-1"}});
- fireEvent.change(screen.getByLabelText("Filtrer les conversations par adresse Gmail"),{target:{value:"account-1"}});
+ fireEvent.change(screen.getByLabelText("Filtrer les conversations par adresse mail"),{target:{value:"account-1"}});
  await waitFor(()=>{const params=vi.mocked(api.mailbox).mock.calls.at(-1)![0];expect(params.get("campaign")).toBe("campaign-1");expect(params.get("account")).toBe("account-1");});
 });
 it("automatically saves the real draft after editing",async()=>{
@@ -104,6 +104,6 @@ it("protects a pending or uncertain send from a second click",async()=>{
 it("keeps an ambiguous Gmail context from sending to an unrelated message",async()=>{
  const d=detail();d.thread.canReply=false;d.thread.replyContextChanged=true;vi.mocked(api.mailboxDetail).mockResolvedValue(d);
  renderView();expect(await screen.findByRole("button",{name:"Envoyer ↗"})).toBeDisabled();
- expect(screen.getByText(/La conversation Gmail a changé/)).toBeInTheDocument();
+ expect(screen.getByText(/La conversation a changé/)).toBeInTheDocument();
  expect(screen.getByRole("link",{name:"Ouvrir dans Gmail ↗"})).toBeInTheDocument();
 });

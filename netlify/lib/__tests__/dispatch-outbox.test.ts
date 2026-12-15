@@ -9,7 +9,7 @@ vi.mock("node:crypto", () => ({ randomUUID: () => "test-worker", randomInt: mock
 vi.mock("node:timers/promises", () => ({ setTimeout: mocks.delay }));
 vi.mock("../auth.mts", () => ({ isProductionOutboundEnabled: mocks.enabled }));
 vi.mock("../db.mts", () => ({ sqlOne: mocks.sqlOne, sqlQuery: mocks.sqlQuery }));
-vi.mock("../gmail.mts", () => ({ sendGmailMessage: mocks.send }));
+vi.mock("../mail.mts", () => ({ sendMailMessage: mocks.send }));
 vi.mock("../tracking.mts", () => ({ prepareTrackedMessage: mocks.prepare, trackingBaseUrl: vi.fn() }));
 vi.mock("../mailbox-sync.mts", () => ({refreshConversation:mocks.refresh}));
 vi.mock("../unified-mailbox-sync.mts",()=>({refreshUnifiedConversation:mocks.refreshUnified}));
