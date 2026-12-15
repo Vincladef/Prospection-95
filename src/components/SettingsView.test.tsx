@@ -86,6 +86,36 @@ describe("SettingsView Gmail V53", () => {
     apiMocks.saveMailAccount.mockResolvedValue({ account: { id: account.id } });
   });
 
+  it("offers a Gmail prompt with tracking off and only marks declared warm-up complete", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      render(<SettingsView settings={settings} accounts={[account]} providers={[]} attachments={[]} prospects={[]} onMutated={vi.fn()} />);
+      fireEvent.click(screen.getByText("TrulyInbox · Suivi désactivé"));
+      expect(screen.queryByText(/BobWork|boîte réceptrice/i)).toBeNull();
+      expect(document.querySelectorAll(".v15-step.complete")).toHaveLength(2);
+      fireEvent.click(screen.getByText("Copier le prompt"));
+      await screen.findByText("✓ Prompt copié");
+      const prompt = writeText.mock.calls[0][0];
+      expect(prompt).toContain(account.email);
+      expect(prompt).toContain(account.displayName);
+      expect(prompt).toContain("connexion Google");
+      expect(prompt).not.toContain("ovh.net");
+      expect(screen.getByLabelText("État déclaré dans TrulyInbox")).toHaveValue("off");
+      expect(apiMocks.saveMailAccount).not.toHaveBeenCalled();
+      expect(document.querySelectorAll(".v15-step.complete")).toHaveLength(2);
+      fireEvent.change(screen.getByLabelText("État déclaré dans TrulyInbox"), { target: { value: "active" } });
+      expect(document.querySelectorAll(".v15-step.complete")).toHaveLength(3);
+      expect(document.querySelectorAll(".v16-progress-bars .complete")).toHaveLength(3);
+      fireEvent.click(screen.getByText("Enregistrer les modifications"));
+      await waitFor(() => expect(apiMocks.saveMailAccount).toHaveBeenCalledWith(
+        expect.objectContaining({ deliveryMode: "trulyinbox", trulyStatus: "active" }), account.id,
+      ));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps a single edit command and uses the guided V53 setup", async () => {
     const onMutated = vi.fn().mockResolvedValue(undefined);
     render(<SettingsView settings={settings} accounts={[account]} providers={[]} attachments={[]} prospects={[]} onMutated={onMutated} />);
@@ -102,7 +132,7 @@ describe("SettingsView Gmail V53", () => {
     const wednesday = screen.getByLabelText("Mer");
     fireEvent.click(wednesday);
     fireEvent.click(screen.getByRole("button", { name: "Continuer →" }));
-    fireEvent.click(screen.getByLabelText(/Suivre cette adresse/));
+    expect(screen.getByLabelText("État déclaré dans TrulyInbox")).toHaveValue("off");
     fireEvent.change(screen.getByLabelText("État déclaré dans TrulyInbox"), {target:{value:"connected"}});
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer les modifications" }));
 
@@ -199,6 +229,18 @@ it("switches from Gmail to OVH without carrying a Google password into the Zimbr
   fireEvent.change(screen.getByLabelText("Mot de passe Zimbra"), {target:{value:"another demo password"}});
   fireEvent.click(screen.getByText("Continuer →"));
   fireEvent.click(screen.getByText("Continuer →"));
+  expect(screen.queryByText(/Boîte réceptrice/)).toBeNull();
+  const prompt = screen.getByLabelText("Prompt pour Kernel") as HTMLTextAreaElement;
+  for (const part of ["contact@example.invalid", "smtp.mail.ovh.net", "465", "imap.mail.ovh.net", "993", "Separate username", "Active", "https://my.trulyinbox.com/"]) {
+    expect(prompt.value).toContain(part);
+  }
+  expect(prompt.value).not.toContain("demo password");
+  fireEvent.click(screen.getByText("Copier les paramètres"));
+  const manual = await screen.findByLabelText(/Copie automatique indisponible/) as HTMLTextAreaElement;
+  expect(manual.value).toContain("SMTP · smtp.mail.ovh.net · 465 · SSL");
+  expect(manual.value).not.toContain("demo password");
+  expect(manual.selectionEnd).toBe(manual.value.length);
+  expect(apiMocks.saveMailAccount).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("Chiffrer et enregistrer"));
   await waitFor(()=>expect(apiMocks.saveMailAccount).toHaveBeenCalledWith(expect.objectContaining({
     provider:"zimbra",appPassword:"another demo password",deliveryMode:"trulyinbox",trulyStatus:"unknown",

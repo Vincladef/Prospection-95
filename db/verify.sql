@@ -31,7 +31,7 @@ SELECT to_regnamespace('app') IS NOT NULL
    AND to_regnamespace('agent_api') IS NOT NULL
    AND to_regnamespace('audit') IS NOT NULL AS all_schemas_exist;
 
-SELECT count(*) = 55 AS all_migrations_registered
+SELECT count(*) = 56 AS all_migrations_registered
 FROM app.schema_migrations
 WHERE version IN (
   '001_foundation',
@@ -88,7 +88,8 @@ WHERE version IN (
   '052_placement_account_cadence',
   '053_deliverability_modes',
   '054_truly_kernel',
-  '055_mail_accounts'
+  '055_mail_accounts',
+  '056_mail_setup'
 );
 
 SELECT EXISTS (
@@ -177,8 +178,16 @@ WHERE table_schema = 'app'
 SELECT NOT EXISTS (
   -- A live database may already have scheduled campaigns. Check the migration transaction.
   SELECT 1 FROM app.outbox_jobs j JOIN app.schema_migrations m ON j.xmin=m.xmin
-  WHERE m.version='055_mail_accounts'
+  WHERE m.version IN ('055_mail_accounts','056_mail_setup')
 ) AS migration_created_no_outbound_work;
+
+SELECT NOT EXISTS (
+  SELECT FROM app.gmail_accounts a LEFT JOIN vault.credentials c ON c.id=a.credential_id
+  WHERE a.stop_pending IS NOT NULL OR (a.deleted_at IS NULL AND
+    (a.role NOT IN ('sender','primary') OR c.kind::text='test_inbox'))
+) AND NOT EXISTS (SELECT FROM app.test_inboxes WHERE enabled)
+  AND NOT EXISTS (SELECT FROM app.diagnostic_requests WHERE test_inbox_id IS NOT NULL)
+  AS retired_mail_setup_is_inactive;
 
 SELECT to_regclass('app.tracking_events') IS NOT NULL
    AND has_table_privilege('prospection95_app', 'app.tracking_events', 'INSERT')

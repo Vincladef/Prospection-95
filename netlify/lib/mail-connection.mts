@@ -7,7 +7,7 @@ import { HttpError } from "./http.mts";
 // Route according to the encrypted secret's immutable kind, never a request host or domain.
 export async function mailConnection(id: string) {
   const { kind, secret } = await readCredential(id);
-  if (!["gmail_sender", "gmail_primary", "test_inbox", "zimbra"].includes(kind))
+  if (!["gmail_sender", "gmail_primary", "zimbra"].includes(kind))
     throw new HttpError(409, "wrong_credential_kind", "Cet identifiant ne correspond pas à une boîte mail.");
   const provider: MailProvider = kind === "zimbra" ? "zimbra" : "gmail";
   return {

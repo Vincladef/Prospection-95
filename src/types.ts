@@ -140,14 +140,13 @@ export interface Prospect {
 export interface MailAccount {
   provider: MailProvider;
   deliveryMode: "trulyinbox" | "off";
-  stopPending?: "bobwork" | "trulyinbox" | null;
   trulyStatus: TrulyStatus;
   trulyAt?: string | null;
   trulyDeclaredAt?: string | null;
   id: string;
   email: string;
   displayName: string | null;
-  role: "sender" | "primary" | "test_inbox";
+  role: "sender" | "primary";
   status: "configuring" | "active" | "suspended" | "error" | "deleted";
   hasCredential: boolean;
   dailyLimit: number;

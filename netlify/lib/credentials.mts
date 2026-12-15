@@ -16,7 +16,6 @@ const VAULT_KEY_REGION = "eu-central-1";
 export type CredentialKind =
   | "gmail_sender"
   | "gmail_primary"
-  | "test_inbox"
   | "zimbra";
 
 interface EncryptedSecret {

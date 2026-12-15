@@ -216,7 +216,12 @@ Le backend IMAP positionne les en-têtes RFC mais ne peut pas garantir à lui se
 
 ## Suivi TrulyInbox
 
-Dans **Comptes mail**, cliquer sur la ligne TrulyInbox d’une adresse pour choisir son suivi. Une ancienne demande de vérification d’arrêt reste visible jusqu’à confirmation explicite. Vérifier cet arrêt dans le service concerné avant de cocher la case. Les commandes locales ne démarrent et n’arrêtent aucun préchauffage externe.
+1. Dans **Comptes mail**, ouvrir la ligne TrulyInbox de l’adresse, même si le suivi est désactivé.
+2. Choisir **Copier le prompt** et le coller dans ChatGPT avec le plugin kernel-trulyinbox. Le texte est préparé localement à partir du fournisseur, de l’adresse et du nom d’expéditeur. **Voir le prompt et les paramètres** permet aussi de copier les réglages seuls. Aucun mot de passe n’est inclus.
+3. Vérifier la connexion Google pour Gmail ou les deux tests SMTP et IMAP pour Zimbra OVHcloud. Saisir les informations confidentielles directement dans le navigateur du service.
+4. Vérifier le statut « Active » pour la bonne adresse dans TrulyInbox avant de choisir **Préchauffage actif** et d’enregistrer. Si le résultat est inconnu, choisir **À vérifier**. **Suivi désactivé** conserve les archives et masque la saisie des relevés.
+
+Le vert des premières étapes indique que les champs sont renseignés. Les tests de connexion SMTP et IMAP sont indépendants. La dernière étape passe au vert après déclaration d’un préchauffage actif. Aucune commande locale ne démarre ou n’arrête le préchauffage externe.
 
 La rubrique **Délivrabilité** sépare l’état déclaré, l’horodatage du dernier relevé et le plafond commercial appliqué. « Connectée » ne permet pas de déduire que le préchauffage est actif. Une mesure absente reste inconnue.
 
@@ -784,11 +789,13 @@ le JavaScript compilé contient l'URL publique attendue et que les fichiers publ
 correspondent aux artefacts contrôlés. La branche et le chemin Neon Auth doivent
 rester ceux de la production afin de conserver l'identité et les sessions.
 
-## Transition vers TrulyInbox · migration 055
+## Transition vers TrulyInbox · migrations 055 et 056
 
 La migration garde les identifiants de `app.gmail_accounts`, les secrets chiffrés et les tables historiques. Les anciens modes BobWork et Email Spam Tester passent à `off`. Le suivi reste désactivé jusqu’au choix du propriétaire. La migration ne modifie ni le statut d’expédition, ni les pauses, ni les limites. Aucune boîte externe n’est créée.
 
-Le contrôle `db/tests/055_mail_accounts.sql` s’exécute sur branche jetable. Vérifier les volumes d’historique, les pauses et les plafonds avant et après. Le contrôle de la file dans `db/verify.sql` identifie les opérations de la transaction de migration, même si d’autres envois sont déjà planifiés.
+La migration 056 lève les demandes d’arrêt BobWork après confirmation du propriétaire. Le journal conserve les anciens états. Le rôle de réception de test et ses identifiants sont exclus des comptes utilisables. La migration suppose que le registre de réception est inactif et qu’aucun diagnostic ne référence une telle boîte. Aucun historique n’est supprimé.
+
+Exécuter `db/tests/055_mail_accounts.sql` et `db/tests/056_mail_setup.sql` sur branche jetable. Vérifier les volumes d’historique, les pauses et les plafonds avant et après. Le contrôle de la file dans `db/verify.sql` identifie les opérations de la transaction de migration, même si d’autres envois sont déjà planifiés.
 
 Les fonctions Netlify restantes comprennent quatre traitements planifiés, pour les envois, les boîtes, les brouillons et la messagerie unifiée. Les clés des anciennes intégrations ne sont plus lues. Les anciennes tables de placement et de préchauffage restent consultables. Aucun appel vers TrulyInbox, Kernel ou ChatGPT n’est effectué depuis l’application.
 

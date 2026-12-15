@@ -593,7 +593,6 @@ export async function loadDashboard(): Promise<Record<string, unknown>> {
       lastScoredDeliverability: row.last_deliverability_score==null?null:{score:nullableNumber(row.last_deliverability_score),at:isoValue(row.last_scored_at)},
       provider: textValue(row.mail_provider,"gmail"),
       deliveryMode: textValue(row.delivery_mode,"off"),
-      stopPending: nullableText(row.stop_pending),
       trulyStatus: textValue(row.truly_status,"unknown"),
       trulyDeclaredAt: isoValue(row.truly_declared_at),
       trulyAt: isoValue(row.truly_at),

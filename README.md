@@ -39,6 +39,8 @@ Contrats et exploitation — [agent de prospection](AGENT_PROSPECTION.md), [agen
 
 Dans **Paramètres → Comptes mail**, ajoute une boîte existante, règle ses limites puis teste sa connexion. L’adresse et le fournisseur sont liés à son historique. Pour une nouvelle identité, crée un autre compte.
 
+Clique sur **TrulyInbox** sous une adresse pour copier le prompt adapté à Gmail ou Zimbra. Après vérification dans TrulyInbox, déclare son état et enregistre. Le suivi local ne lance aucun préchauffage.
+
 Dans **Délivrabilité**, consulte les mesures par boîte, leur date, leur source et la période couverte. La saisie manuelle fonctionne sans clé TrulyInbox. Les journées UTC terminées et les relevés glissants restent séparés. Les anciens diagnostics sont accessibles dans **Archives et changements de suivi**.
 
 La connexion à TrulyInbox, son préchauffage et la collecte automatisée sont externes au CRM. [Voir la procédure d’exploitation](docs/OPERATIONS.md#suivi-trulyinbox).

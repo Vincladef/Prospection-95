@@ -27,7 +27,7 @@ export async function addTrulyReport(request: Request, accountId: string) {
   const row = await sqlOne(
     `insert into app.truly_kernel_reports(id,account_id,binding,state,period,metrics,observed_at)
     select $1,id,id,'observed',$3,$4::jsonb,clock_timestamp() from app.gmail_accounts
-    where id=$2 and delivery_mode='trulyinbox' and deleted_at is null and role<>'test_inbox'
+    where id=$2 and delivery_mode='trulyinbox' and deleted_at is null
     on conflict(id) do nothing returning id`,
     [id, accountId, period, JSON.stringify(metrics)],
   );
@@ -68,7 +68,7 @@ export async function addTrulyReading(request: Request, accountId: string) {
   const row = await sqlOne(
     `insert into app.truly_daily(account_id,day,source,sent,spam,delivered,bounced)
     select id,$2::date,'manual',$3,$4,$5,$6 from app.gmail_accounts
-    where id=$1 and delivery_mode='trulyinbox' and deleted_at is null and role<>'test_inbox'
+    where id=$1 and delivery_mode='trulyinbox' and deleted_at is null
     on conflict(account_id,day,source) do update set sent=excluded.sent,spam=excluded.spam,
       delivered=excluded.delivered,bounced=excluded.bounced,observed_at=clock_timestamp()
       where $7::boolean

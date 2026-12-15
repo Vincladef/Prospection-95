@@ -54,6 +54,9 @@ it("stores only the mailbox password with a provider-bound kind and omits it fro
 it.each([
   { role: "primary" },
   { role: "test_inbox" },
+  { role: "test_inbox", deliveryMode: "off", trulyStatus: "unknown" },
+  { stopped: "bobwork" },
+  { deliveryMode: "off", trulyStatus: "active" },
   { deliveryMode: "bobwork" },
   { deliveryMode: "email_spam_tester" },
   { truly: { key: "test" } },
@@ -70,13 +73,26 @@ it("never reuses a saved secret across providers or identities", async () => {
   }
   expect(mocks.store).not.toHaveBeenCalled();
 });
-it("keeps the previous stop warning until the owner confirms it", async () => {
-  mocks.one.mockResolvedValue({ ...stored, stop_pending: "bobwork" });
-  const edit = (change: object) => call("mail-accounts/" + id, { ...base, version: 3, ...change }, "PATCH");
-  expect((await edit({})).status).toBe(409);
-  expect((await edit({ stopped: "trulyinbox" })).status).toBe(409);
-  expect((await edit({ stopped: "bobwork" })).status).toBe(200);
-  expect(mocks.one.mock.calls.at(-1)?.[1][15]).toBeNull();
+it("enables local tracking without a legacy acknowledgement or credential rotation", async () => {
+  mocks.one.mockResolvedValueOnce(stored).mockResolvedValueOnce({ id });
+  expect((await call("mail-accounts/" + id, { ...base, version: 3 }, "PATCH")).status).toBe(200);
+  expect(mocks.one.mock.calls[1][1].slice(13)).toEqual(["trulyinbox", "connected", id, 3]);
+  expect(mocks.store).not.toHaveBeenCalled();
+});
+it("rejects obsolete receiver destinations", async () => {
+  const request = { providerId: id, senderAccountId: id, testInboxId: id, idempotencyKey: "test-once" };
+  expect((await call("diagnostics", request)).status).toBe(422);
+  expect(mocks.one).not.toHaveBeenCalled();
+});
+it("passes an explicit diagnostic destination within the SQL contract", async () => {
+  const request = { providerId: id, senderAccountId: id, destinationAddress: base.email, idempotencyKey: "test-once" };
+  for (const change of [{ priority: 1001 }, { idempotencyKey: "x".repeat(201) }]) {
+    expect((await call("diagnostics", { ...request, ...change })).status).toBe(422);
+  }
+  expect(mocks.one).not.toHaveBeenCalled();
+  mocks.one.mockResolvedValueOnce({ id });
+  expect((await call("diagnostics", request)).status).toBe(201);
+  expect(mocks.one.mock.calls[0][1]).toEqual([id, id, base.email, 100, "test-once"]);
 });
 it("retires only the uncommitted secret if the configuration changes mid-edit", async () => {
   mocks.one.mockResolvedValueOnce(stored).mockResolvedValueOnce(null);

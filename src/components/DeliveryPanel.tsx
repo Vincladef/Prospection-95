@@ -30,12 +30,11 @@ export function DeliveryPanel({
   initialAccount?: string;
   onMutated: () => Promise<void>;
 }) {
-  const sources = accounts.filter((a) => a.role !== "test_inbox");
   const [selected, setSelected] = useState(initialAccount);
   const [days, setDays] = useState(30);
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<{ key: string; data?: DeliveryHistory; error?: string }>();
-  const account = sources.find((a) => a.id === selected) ?? sources[0];
+  const account = accounts.find((a) => a.id === selected) ?? accounts[0];
   const id = account?.id;
   const key = [id, days, revision].join("/");
   const history = key === result?.key ? result.data : undefined;
@@ -77,7 +76,7 @@ export function DeliveryPanel({
             <label className="field">
               Expéditeur
               <select value={id} onChange={(e) => setSelected(e.target.value)}>
-                {sources.map((a) => (
+                {accounts.map((a) => (
                   <option value={a.id} key={a.id}>
                     {a.email} · {providers[a.provider].name}
                   </option>
@@ -185,7 +184,7 @@ export function DeliveryPanel({
                   {history.changes.map((h) => (
                     <li key={h.changed_at}>
                       {date(h.changed_at)} · {labels[h.mode] ?? h.mode}
-                      {h.stop_pending ? " · arrêt à confirmer à cette date chez " + labels[h.stop_pending] : ""}
+                      {h.stop_pending ? " · ancienne demande d’arrêt chez " + labels[h.stop_pending] : ""}
                     </li>
                   ))}
                 </ul>

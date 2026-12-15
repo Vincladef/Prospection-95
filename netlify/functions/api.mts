@@ -579,7 +579,7 @@ const mailSchema = z.strictObject({
   provider: z.enum(["gmail", "zimbra"]),
   email: z.string().trim().email().max(180).toLowerCase(),
   displayName: z.string().trim().max(180).nullable(),
-  role: z.enum(["sender", "primary", "test_inbox"]),
+  role: z.enum(["sender", "primary"]),
   appPassword: z.string().min(8).max(500).optional(),
   dailyLimit: z.number().int().min(0).max(2000),
   warmupDailyLimit: z.number().int().min(0).max(2000).nullable(),
@@ -593,25 +593,20 @@ const mailSchema = z.strictObject({
   progressiveRampEnabled: z.boolean(),
   deliveryMode: z.enum(["trulyinbox", "off"]),
   trulyStatus: z.enum(["unknown", "disconnected", "connected", "active", "paused"]),
-  stopped: z.enum(["bobwork", "trulyinbox"]).optional(),
   version: version.optional(),
 });
 
 interface StoredAccount {
   email: string;
   mail_provider: string;
-  role: string;
   credential_id: string | null;
-  delivery_mode: string;
-  stop_pending: string | null;
-  truly_status: string;
   version: string | number;
 }
 
 async function saveMailAccount(request: Request, id: string | null, identity: AdminIdentity, requestId: string) {
   const { appPassword, ...value } = await parseJson(request, mailSchema);
   const before = id ? await sqlOne<StoredAccount>(
-    `select email,mail_provider,role,credential_id,delivery_mode,stop_pending,truly_status,version
+    `select email,mail_provider,credential_id,version
        from app.gmail_accounts where id=$1 and deleted_at is null`, [id]) : null;
   if (id && (!before || Number(before.version) !== value.version))
     throw new HttpError(409, "version_conflict", "Le compte a changé. Recharge les paramètres.");
@@ -624,15 +619,10 @@ async function saveMailAccount(request: Request, id: string | null, identity: Ad
     throw new HttpError(422, "primary_gmail", "La boîte principale de centralisation des brouillons doit être un compte Gmail.");
   if (value.sendStart >= value.sendEnd || (value.warmupDailyLimit ?? 0) > value.dailyLimit)
     throw new HttpError(422, "invalid_limits", "Vérifie les horaires et les plafonds.");
-  const tracking = value.deliveryMode === "trulyinbox";
-  if ((tracking && value.role === "test_inbox") || (!tracking && value.trulyStatus !== "unknown"))
-    throw new HttpError(422, "invalid_tracking", "Le suivi TrulyInbox est réservé aux expéditeurs.");
-  const pending = before?.stop_pending && value.stopped !== before.stop_pending ? before.stop_pending : null;
-  if (tracking && pending)
-    throw new HttpError(409, "stop_required", "Confirme d’abord l’arrêt du préchauffage précédent chez le fournisseur.");
+  if (value.deliveryMode === "off" && value.trulyStatus !== "unknown")
+    throw new HttpError(422, "invalid_tracking", "Active le suivi pour déclarer un état TrulyInbox.");
 
-  const kind = value.provider === "zimbra" ? "zimbra" : value.role === "primary" ? "gmail_primary"
-    : value.role === "sender" ? "gmail_sender" : "test_inbox";
+  const kind = value.provider === "zimbra" ? "zimbra" : value.role === "primary" ? "gmail_primary" : "gmail_sender";
   const credential = appPassword ? await storeCredential({ kind, label: value.email, secret: appPassword }) : null;
   const fields = [value.email, value.provider, value.role, value.displayName || null, credential?.id ?? null,
     value.dailyLimit, value.warmupDailyLimit, value.sendDays, value.sendStart, value.sendEnd, value.timezone,
@@ -644,14 +634,14 @@ async function saveMailAccount(request: Request, id: string | null, identity: Ad
         role=$3, display_name=$4, credential_id=coalesce($5::uuid,credential_id),
         daily_limit=$6,warmup_daily_limit=$7,send_days=$8::smallint[],send_start=$9::time,send_end=$10::time,
         timezone=$11,randomize_send_times=$12,progressive_ramp_enabled=$13,delivery_mode=$14,
-        truly_status=$15,stop_pending=$16,kernel_until=case when $14='off' then null else kernel_until end,
+        truly_status=$15,kernel_until=case when $14='off' then null else kernel_until end,
         truly_declared_at=case when $15='unknown' then null when $15<>truly_status then clock_timestamp() else truly_declared_at end,
         smtp_verified_at=case when $5::uuid is null then smtp_verified_at end,
         imap_verified_at=case when $5::uuid is null then imap_verified_at end,
         status=case when $5::uuid is null or status='suspended' then status else 'configuring'::app.account_status end,
         version=version+1
-      where lower(email)=$1 and mail_provider=$2 and id=$17 and deleted_at is null and version=$18
-      returning id::text,version::int`, [...fields, pending, id, value.version])
+      where lower(email)=$1 and mail_provider=$2 and id=$16 and deleted_at is null and version=$17
+      returning id::text,version::int`, [...fields, id, value.version])
       : await sqlOne<{id:string}>(`
       insert into app.gmail_accounts(email,mail_provider,role,display_name,credential_id,
         daily_limit,warmup_daily_limit,send_days,send_start,send_end,timezone,randomize_send_times,
@@ -907,17 +897,17 @@ async function diagnostics(request: Request): Promise<Response> {
       order by d.created_at desc limit 500`)});
   }
   requireMethod(request, "POST");
-  const value = await parseJson(request, z.object({
-    providerId: uuid, senderAccountId: uuid, testInboxId: uuid.nullable().optional(),
+  const value = await parseJson(request, z.strictObject({
+    providerId: uuid, senderAccountId: uuid,
     destinationAddress: z.string().email().nullable().optional(),
-    priority: z.number().int().min(0).max(10_000).default(100),
-    idempotencyKey: z.string().min(8).max(240),
+    priority: z.number().int().min(0).max(1000).default(100),
+    idempotencyKey: z.string().min(8).max(200),
   }));
   const row = await sqlOne<{ id: string }>(
     `select agent_api.request_diagnostic(
-       $1::uuid, $2::uuid, $3::uuid, $4, null, $6, $5
+       $1::uuid, $2::uuid, null, $3, null, $5, $4
      )::text as id`,
-    [value.providerId, value.senderAccountId, value.testInboxId ?? null,
+    [value.providerId, value.senderAccountId,
       value.destinationAddress ?? null, value.priority, value.idempotencyKey],
   );
   if (!row) throw new HttpError(409, "provider_unavailable", "Le vérificateur est indisponible.");
