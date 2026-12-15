@@ -223,6 +223,12 @@ Le backend IMAP positionne les en-têtes RFC mais ne peut pas garantir à lui se
 
 Le vert des premières étapes indique que les champs sont renseignés. Les tests de connexion SMTP et IMAP sont indépendants. La dernière étape passe au vert après déclaration d’un préchauffage actif. Aucune commande locale ne démarre ou n’arrête le préchauffage externe.
 
+### Planification de délivrabilité
+
+À 8 h 30 (Paris), la tâche ChatGPT lit les vues `agent_api.truly_tracking` et `agent_api.truly_kernel_due`. Les comptes connectés, actifs ou en pause dans TrulyInbox peuvent être suivis. Activer **Relevé quotidien par Kernel** seulement avec l’autorisation du service. L’option reste désactivée par défaut. Sans date de fin communiquée, la collecte reste autorisée jusqu’à révocation. Décocher puis enregistrer invalide les tickets en cours. Un passage au suivi désactivé, à l’état inconnu ou déconnecté retire aussi l’autorisation. Après un incident bloquant, corriger la session puis désactiver, enregistrer et réactiver.
+
+Le guide détermine le nom du profil depuis l’adresse normalisée. Les profils déjà associés par ID restent compatibles. L’agent vérifie le profil puis l’adresse dans le tableau de bord. Chaque ticket est limité à deux heures et la lecture à une fois par jour civil de Paris. Les relevés du tableau de bord et les journées UTC terminées sont consultables via `agent_api.truly_observations`. Seul le backend conserve les données brutes. Tester sur une branche dédiée avec `db/tests/057_agent_reporting.sql` et sous le rôle limité des agents.
+
 La rubrique **Délivrabilité** sépare l’état déclaré, l’horodatage du dernier relevé et le plafond commercial appliqué. « Connectée » ne permet pas de déduire que le préchauffage est actif. Une mesure absente reste inconnue.
 
 - **Saisir les statistiques visibles** enregistre une observation du tableau de bord avec sa période. Les périodes peuvent se chevaucher et ne se cumulent jamais.
@@ -414,11 +420,11 @@ l'historique complet est immuable dans `app.deliverability_decisions`.
 
 Le budget IA est indépendant des plafonds utilisateur. Sans décision, les anciens
 plafonds continuent de s'appliquer. Les décisions sont sérialisées par compte,
-idempotentes et protégées par le dernier identifiant attendu. Le contrat historique des décisions conserve ses exigences de preuves, dont la dernière observation BobWork lorsqu’elle existe. Son évolution relève de la prochaine étape dédiée aux agents.
+idempotentes et protégées par le dernier identifiant attendu. Le contrat historique des décisions conserve ses exigences de preuves, dont la dernière observation BobWork lorsqu’elle existe. Les deux planifications laissent ces décisions inchangées.
 Le moteur applique les plafonds à la réservation et recontrôle le volume avant
 SMTP, sans lever les pauses manuelles ou globales. Une hausse peut reprendre
 une suspension budgétaire IA ; elle ne modifie pas les plafonds du propriétaire.
-La planification existante conserve sa fréquence et réévalue chaque compte.
+La tâche de délivrabilité signale les évolutions observées sans modifier les volumes.
 
 
 ## Fiabilisation des échanges (039)

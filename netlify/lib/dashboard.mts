@@ -242,7 +242,11 @@ export async function loadDashboard(): Promise<Record<string, unknown>> {
       order by conv.campaign_id, conv.prospect_id, m.step, m.content_version desc, m.created_at desc, m.id desc
     `),
     sqlQuery(`
-      select ga.*, latest.observed_at as truly_at, policy.effective_daily_limit, policy.decision_id, policy.score as ai_score, policy.rationale as ai_rationale, policy.action as ai_action, policy.decided_at, policy.ai_daily_limit,
+      select ga.*, ga.kernel_until is not null as kernel_enabled,
+             (select r.state from app.truly_kernel_reports r
+              where r.account_id=ga.id and r.binding=ga.kernel_binding and r.run_id is not null
+              order by r.requested_at desc limit 1) as kernel_state,
+             latest.observed_at as truly_at, policy.effective_daily_limit, policy.decision_id, policy.score as ai_score, policy.rationale as ai_rationale, policy.action as ai_action, policy.decided_at, policy.ai_daily_limit,
              decision_history.items as deliverability_decisions,
              last_scored.score as last_deliverability_score,last_scored.created_at as last_scored_at,
              diagnostics.results as verifier_results,
@@ -596,6 +600,8 @@ export async function loadDashboard(): Promise<Record<string, unknown>> {
       trulyStatus: textValue(row.truly_status,"unknown"),
       trulyDeclaredAt: isoValue(row.truly_declared_at),
       trulyAt: isoValue(row.truly_at),
+      kernelDaily: Boolean(row.kernel_enabled),
+      kernelState: nullableText(row.kernel_state),
       deliverabilityDecisions: Array.isArray(row.deliverability_decisions) ? row.deliverability_decisions : [],
       warmupDailyLimit: row.warmup_daily_limit == null ? null : numberValue(row.warmup_daily_limit),
       sendDays: Array.isArray(row.send_days) ? row.send_days.map(numberValue) : [],

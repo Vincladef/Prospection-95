@@ -5,7 +5,8 @@ import { InstructionAttachments } from "./InstructionAttachments";
 import { TrulySetup } from "./TrulySetup";
 import { DeliveryPanel } from "./DeliveryPanel";
 import { BlacklistTable } from "./BlacklistTable";
-import { providers as mailProviders, trulyStatuses, type TrulyStatus, type MailProvider } from "../lib/mail";
+import { reportStates } from "../lib/truly";
+import { canCollect, providers as mailProviders, trulyStatuses, type TrulyStatus, type MailProvider } from "../lib/mail";
 
 type SettingsTab = "instructions" | "accounts" | "deliverability" | "prospects";
 
@@ -21,6 +22,7 @@ interface SettingsViewProps {
 interface MailEditorDraft {
   provider: MailProvider;
   status: TrulyStatus | "off";
+  kernelDaily: boolean;
   email: string;
   displayName: string;
   role: MailAccount["role"];
@@ -44,6 +46,7 @@ const mailSetupSteps = [
 function mailEditorDraft(account?: MailAccount | null): MailEditorDraft {
   return {
     provider: account?.provider ?? "gmail",
+    kernelDaily: account?.kernelDaily ?? false,
     status: account?.deliveryMode === "off" ? "off" : account?.trulyStatus ?? "unknown",
     email: account?.email ?? "",
     displayName: account?.displayName ?? "",
@@ -185,6 +188,7 @@ function MailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability 
       await api.saveMailAccount({
         provider: editorDraft.provider,
         deliveryMode: editorDraft.status === "off" ? "off" : "trulyinbox",
+        kernelDaily: canCollect(editorDraft.status) && editorDraft.kernelDaily,
         trulyStatus: editorDraft.status === "off" ? "unknown" : editorDraft.status,
         email: editorDraft.email.trim().toLowerCase(),
         displayName: editorDraft.displayName.trim(),
@@ -384,7 +388,18 @@ function MailPanel({ accounts, vaultConfigured, onMutated, onOpenDeliverability 
                     </select>
                   </label>
                   <p>{complete[2] ? "✓ Préchauffage déclaré actif" : "Choisis « Préchauffage actif » une fois le statut « Active » vérifié."}</p>
-                  <p>Ce choix règle le suivi dans Prospection 95. Seul TrulyInbox gère le préchauffage.</p>
+                  {canCollect(editorDraft.status) && <>
+                    <label className="v15-check">
+                      <input type="checkbox" checked={editorDraft.kernelDaily} onChange={event => setEditorDraft({ ...editorDraft, kernelDaily: event.target.checked })} />
+                      <span><b>Relevé quotidien par Kernel</b><small>À activer avec l’accord de TrulyInbox. Lecture seule à 8 h 30, heure de Paris, jusqu’à désactivation.</small></span>
+                    </label>
+                    {editing?.kernelState && editorDraft.kernelDaily && <small>
+                      {reportStates[editing.kernelState]}
+                      {["expired", "restricted", "wrong_account", "plugin_missing"].includes(editing.kernelState) &&
+                        " · Collecte suspendue. Après correction, désactive et enregistre, puis réactive le relevé."}
+                    </small>}
+                  </>}
+                  <p>Seul TrulyInbox gère le préchauffage.</p>
                 </div>
               </section> : null}
 

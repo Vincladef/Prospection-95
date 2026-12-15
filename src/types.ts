@@ -142,6 +142,8 @@ export interface MailAccount {
   deliveryMode: "trulyinbox" | "off";
   trulyStatus: TrulyStatus;
   trulyAt?: string | null;
+  kernelDaily?: boolean;
+  kernelState?: import("./lib/truly").ReportState | null;
   trulyDeclaredAt?: string | null;
   id: string;
   email: string;

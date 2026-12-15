@@ -15,6 +15,7 @@ import { commitStagedImport, stageImport } from "../lib/import-store.mts";
 import { importPayloadSchema } from "../lib/importer.mts";
 import { readInstructionAttachment, removeInstructionAttachment, saveInstructionAttachment } from "../lib/instruction-attachments.mts";
 import { listMailbox,mailboxDetail,mailboxMutation } from "../lib/mailbox.mts";
+import { canCollect, kernelProfileName } from "../../src/lib/mail.ts";
 import { addTrulyReading, addTrulyReport, deliveryHistory } from "../lib/trulyinbox.mts";
 import { campaignVariantDefaults, materializeVariant, resolveVariantGroups } from "../../src/lib/variant-configuration";
 import type { SequenceContent } from "../../src/types";
@@ -592,6 +593,7 @@ const mailSchema = z.strictObject({
   randomizeSendTimes: z.boolean(),
   progressiveRampEnabled: z.boolean(),
   deliveryMode: z.enum(["trulyinbox", "off"]),
+  kernelDaily: z.boolean().optional(),
   trulyStatus: z.enum(["unknown", "disconnected", "connected", "active", "paused"]),
   version: version.optional(),
 });
@@ -599,6 +601,7 @@ const mailSchema = z.strictObject({
 interface StoredAccount {
   email: string;
   mail_provider: string;
+  kernel_enabled: boolean;
   credential_id: string | null;
   version: string | number;
 }
@@ -606,7 +609,7 @@ interface StoredAccount {
 async function saveMailAccount(request: Request, id: string | null, identity: AdminIdentity, requestId: string) {
   const { appPassword, ...value } = await parseJson(request, mailSchema);
   const before = id ? await sqlOne<StoredAccount>(
-    `select email,mail_provider,credential_id,version
+    `select email,mail_provider,credential_id,version,kernel_until is not null as kernel_enabled
        from app.gmail_accounts where id=$1 and deleted_at is null`, [id]) : null;
   if (id && (!before || Number(before.version) !== value.version))
     throw new HttpError(409, "version_conflict", "Le compte a changé. Recharge les paramètres.");
@@ -622,11 +625,17 @@ async function saveMailAccount(request: Request, id: string | null, identity: Ad
   if (value.deliveryMode === "off" && value.trulyStatus !== "unknown")
     throw new HttpError(422, "invalid_tracking", "Active le suivi pour déclarer un état TrulyInbox.");
 
+  const collect = value.kernelDaily ?? (before?.kernel_enabled && canCollect(value.trulyStatus));
+  if (collect && !canCollect(value.trulyStatus))
+    throw new HttpError(422, "invalid_kernel_scope", "Déclare une boîte connectée pour activer les relevés Kernel.");
+  const profile = collect ? kernelProfileName(value.email) : null;
+  if (profile && (profile.length > 255 || /^(ti_(ws|pk)_|sk_|sk-|kernel_api_|krl_)/i.test(profile)))
+    throw new HttpError(422, "invalid_kernel_profile", "Nom de profil Kernel incompatible avec cette adresse.");
   const kind = value.provider === "zimbra" ? "zimbra" : value.role === "primary" ? "gmail_primary" : "gmail_sender";
   const credential = appPassword ? await storeCredential({ kind, label: value.email, secret: appPassword }) : null;
   const fields = [value.email, value.provider, value.role, value.displayName || null, credential?.id ?? null,
     value.dailyLimit, value.warmupDailyLimit, value.sendDays, value.sendStart, value.sendEnd, value.timezone,
-    value.randomizeSendTimes, value.progressiveRampEnabled, value.deliveryMode, value.trulyStatus];
+    value.randomizeSendTimes, value.progressiveRampEnabled, value.deliveryMode, value.trulyStatus, profile];
   let row;
   try {
     row = id ? await sqlOne<{id:string}>(`
@@ -634,20 +643,25 @@ async function saveMailAccount(request: Request, id: string | null, identity: Ad
         role=$3, display_name=$4, credential_id=coalesce($5::uuid,credential_id),
         daily_limit=$6,warmup_daily_limit=$7,send_days=$8::smallint[],send_start=$9::time,send_end=$10::time,
         timezone=$11,randomize_send_times=$12,progressive_ramp_enabled=$13,delivery_mode=$14,
-        truly_status=$15,kernel_until=case when $14='off' then null else kernel_until end,
+        truly_status=$15,
+        kernel_profile_id=case when $16::text is not null then coalesce(kernel_profile_id,$16) end,
+        kernel_until=case when $16::text is not null then coalesce(kernel_until,'infinity'::date) end,
+        kernel_binding=case when $16::text is not null then coalesce(kernel_binding,gen_random_uuid()) end,
         truly_declared_at=case when $15='unknown' then null when $15<>truly_status then clock_timestamp() else truly_declared_at end,
         smtp_verified_at=case when $5::uuid is null then smtp_verified_at end,
         imap_verified_at=case when $5::uuid is null then imap_verified_at end,
         status=case when $5::uuid is null or status='suspended' then status else 'configuring'::app.account_status end,
         version=version+1
-      where lower(email)=$1 and mail_provider=$2 and id=$16 and deleted_at is null and version=$17
+      where lower(email)=$1 and mail_provider=$2 and id=$17 and deleted_at is null and version=$18
       returning id::text,version::int`, [...fields, id, value.version])
       : await sqlOne<{id:string}>(`
       insert into app.gmail_accounts(email,mail_provider,role,display_name,credential_id,
         daily_limit,warmup_daily_limit,send_days,send_start,send_end,timezone,randomize_send_times,
-        progressive_ramp_enabled,delivery_mode,truly_status,truly_declared_at)
+        progressive_ramp_enabled,delivery_mode,truly_status,truly_declared_at,kernel_profile_id,kernel_until,kernel_binding)
       values ($1,$2,$3,$4,$5::uuid,$6,$7,$8::smallint[],$9::time,$10::time,$11,$12,$13,$14,$15,
-        case when $15='unknown' then null else clock_timestamp() end)
+        case when $15='unknown' then null else clock_timestamp() end,$16::text,
+        case when $16::text is not null then 'infinity'::date end,
+        case when $16::text is not null then gen_random_uuid() end)
       returning id::text,version::int`, fields);
     if (!row) throw new HttpError(409, "version_conflict", "Le compte a changé. Recharge les paramètres.");
   } catch (error) {

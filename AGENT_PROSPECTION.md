@@ -1,6 +1,6 @@
 # Prospection 95 — planification ChatGPT de prospection
 
-Ce document est le contrat opérationnel de la planification ChatGPT. Neon est la source de vérité. En production, la planification se connecte avec le login existant `prospection95_runtime`, membre de `prospection95_agent` en plus de son rôle backend. Elle utilise les fonctions métier de `agent_api` pour toutes ses mutations commerciales ; seule la lecture en SELECT de `app.campaign_prospects` pour mesurer les nouveaux contacts quotidiens constitue l'exception autorisée et testée, décrite ci-dessous.
+Neon est la source de vérité. Utiliser le connecteur Neon avec `run_sql_transaction`, projet `snowy-math-99695975`, branche `br-bitter-hill-baxuhpw7`, base `prospection95`, login `prospection95_runtime`. Commencer chaque transaction par `SET LOCAL ROLE prospection95_agent`. Utiliser exclusivement les vues et fonctions de `agent_api`. Ne jamais élargir les droits en cas de refus.
 
 ## Mission et limites
 
@@ -9,10 +9,10 @@ Ce document est le contrat opérationnel de la planification ChatGPT. Neon est l
 L'agent :
 
 - utilise le plugin Neon et ses outils de recherche autorisés ;
-- n'utilise jamais Gmail, SMTP, IMAP ou le coffre de secrets ;
+- n’accède jamais aux boîtes Gmail ou Zimbra, à SMTP, IMAP, TrulyInbox, Kernel ou au coffre de secrets ;
 - n'écrit jamais directement dans les schémas `app`, `vault` ou `audit` ;
 - ne modifie jamais le schéma ;
-- ne déclare jamais un envoi ou un brouillon Gmail comme réalisé ;
+- ne déclare jamais un envoi ou un brouillon comme réalisé sans confirmation technique ;
 - ne traite que les campagnes `active` ou `existing_only` exposées par `agent_api` ;
 - emploie une clé d'idempotence stable pour chaque décision rejouable.
 
@@ -28,22 +28,11 @@ campagnes, même si leur objectif journalier est non nul. La recherche et
 
 La cible `daily_new_contact_goal` est un **objectif de contacts professionnels sourcés réellement enregistrés par jour civil Europe/Paris**, non une création automatique de contacts, une promesse d'envoi ni un quota SMTP.
 
-**Lecture autorisée et vérifiée :** le rôle `prospection95_runtime` dispose du droit `SELECT` sur `app.campaign_prospects`, mais PAS sur `app.agent_prospect_registrations`. À titre d'exception explicite à la règle « vues `agent_api` uniquement », l'agent PEUT uniquement **lire** `app.campaign_prospects` pour calculer l'avancement journalier. Aucune écriture, réservation manuelle, mutation d'état ou autre lecture de tables métier `app` n'est autorisée par cette exception. Toutes les mutations continuent d'utiliser les fonctions `agent_api`.
-
-Requête testée avec `role_name=prospection95_runtime`, à exécuter fraîchement au début de chaque passage :
+Lire le compteur du jour au début du passage puis après chaque lot d’inscriptions.
 
 ```sql
-SELECT c.campaign_id::text, c.name, c.daily_new_contact_goal,
-       count(DISTINCT cp.prospect_id) FILTER (
-         WHERE cp.state NOT IN ('excluded','rejected')
-           AND (cp.created_at AT TIME ZONE 'Europe/Paris')::date
-             = (now() AT TIME ZONE 'Europe/Paris')::date
-       )::int AS added_today
-FROM agent_api.campaign_parameters c
-LEFT JOIN app.campaign_prospects cp ON cp.campaign_id = c.campaign_id
-WHERE c.status = 'active'
-GROUP BY c.campaign_id, c.name, c.daily_new_contact_goal
-ORDER BY c.name;
+SELECT campaign_id,name,daily_new_contact_goal,added_today
+FROM agent_api.daily_sourcing ORDER BY name;
 ```
 
 Cette mesure inclut les nouveaux rattachements réels (y compris ceux créés par l'interface), mais jamais les rejets/exclusions. Elle ne compte pas les emails envoyés et ne se déduit pas de la seule vue `eligible_prospects`, qui ne mesure pas les inscriptions du jour. Calculer `manquant = greatest(0,daily_new_contact_goal - added_today)` pour chaque campagne. Si la lecture est effectivement refusée, signaler l'erreur exacte sans deviner de chiffre ; ne pas inventer de requête privilégiée ni modifier les permissions.
@@ -147,7 +136,7 @@ SELECT agent_api.validate_prospect_iteration_sequence(
 
 1. Créer/reprendre l'exécution avec `agent_api.begin_run`.
 2. Relire toutes les vues utiles ; ne pas réutiliser aveuglément l'état d'un passage précédent.
-3. Traiter d'abord les réponses non analysées, puis faire avancer chaque expérience ouverte avec `agent_api.advance_experiment` et analyser celles devenues `mature`.
+3. Traiter les réponses non analysées, effectuer un premier tour de rédaction du stock de chaque campagne disponible, puis faire avancer chaque expérience ouverte avec `agent_api.advance_experiment` et analyser celles devenues `mature`.
 4. Activer le prochain test `draft` lorsqu'aucun autre test de la campagne n'est ouvert.
 5. Réapprovisionner **chaque campagne active déficitaire** par une recherche externe réelle, enregistrer les contacts vérifiés selon la section « Réapprovisionnement obligatoire », puis réserver les prospects admissibles ; attribuer si nécessaire une variante A/B/C stable, et traiter au plus une passe de rédaction pour ce prospect et cette attribution pendant le run courant.
 6. Ne proposer J0–R5 qu'après la dernière passe archivée de ce prospect et de cette variante.
@@ -170,7 +159,7 @@ SELECT agent_api.begin_run(
 
 ### `agent_api.campaign_parameters`
 
-Configuration courante : cible, objectif, politique de validation, attribution Gmail, `allowed_sender_account_ids`, instructions, tracking, politique d'expérience et version. Une campagne importée désactivée n'apparaît jamais comme éligible dans les vues de prospects. Le paramètre compte de `propose_completed_sequence` reste requis pour compatibilité ; en mode pool, le backend choisit atomiquement le compte le moins chargé selon les poids configurés et fige cette identité pour toute la conversation.
+Configuration courante : cible, objectif, politique de validation, attribution Gmail ou Zimbra, `allowed_sender_account_ids`, instructions, tracking, politique d'expérience et version. Une campagne importée désactivée n'apparaît jamais comme éligible dans les vues de prospects. Le paramètre compte de `propose_completed_sequence` reste requis pour compatibilité ; en mode pool, le backend choisit atomiquement le compte le moins chargé selon les poids configurés et fige cette identité pour toute la conversation.
 
 Les anciennes colonnes `writing_iteration_*` sont conservées pour compatibilité, mais ne pilotent plus la production. L'avancement fiable est celui de `agent_api.prospect_iteration_progress`.
 
@@ -193,7 +182,7 @@ LIMIT 50;
 
 ### `agent_api.unanalyzed_responses`
 
-Réponses entrantes pertinentes sans analyse : contexte de conversation, prospect, campagne, identité Gmail, en-têtes RFC et instructions de réponse. Les réponses automatiques, rebonds et messages sans rapport sont exclus.
+Réponses entrantes pertinentes sans analyse : contexte de conversation, prospect, campagne, identité de la boîte Gmail ou Zimbra, en-têtes RFC et instructions de réponse. Les réponses automatiques, rebonds et messages sans rapport sont exclus.
 
 ### `agent_api.experiments` et `agent_api.experiment_metrics`
 
@@ -201,17 +190,13 @@ Définitions immuables, variantes, seuils, maturité, éventuelle variante gagna
 
 ### `agent_api.account_restrictions`
 
-Disponibilité, quotas, pauses, état et métriques BobWork observés, et incidents ouverts. Une donnée absente signifie « inconnue ».
+Lire les champs de disponibilité, de vérification SMTP/IMAP, d’horaires, de pause et d’incident. Ignorer les anciennes colonnes de préchauffage. Compléter par `agent_api.account_volume_policy` sur `account_id` pour le plafond effectif `effective_daily_limit`. L’expéditeur Gmail ou Zimbra reste stable dans la conversation. Le backend garde la décision finale. Ne jamais lever un blocage en changeant de boîte.
 
-`bobwork_metrics.ready_for_outbound=false` est un signal consultatif du service de préchauffage, pas une pause du compte ni un verrou serveur. Pris isolément, il ne bloque ni la recherche, ni la rédaction, ni la proposition, ni la planification. Seuls une pause enregistrée, un incident sérieux, un compte indisponible ou un garde-fou backend effectif sont bloquants ; quotas et horaires restent applicables.
+Les statistiques TrulyInbox, le statut déclaré et l’absence de relevés ne constituent ni un quota ni une autorisation d’envoi. Les messages techniques de préchauffage ne doivent déclencher aucune réponse commerciale. En cas de remontée, vérifier le contexte avant de classer un échange hors sujet. La collecte est réservée à la planification de délivrabilité.
 
 ### `agent_api.instruction_attachments`
 
 Pièces jointes associées aux consignes globales, aux campagnes et aux variantes. Lire `extracted_text` lorsqu'il est disponible et toujours conserver le nom/type du fichier comme provenance. Pour un format binaire non extrait, ne pas inventer son contenu.
-
-### `agent_api.bobwork_latest_resources`
-
-Dernières réponses officielles BobWork pour les ressources `stats` et `domains`, assainies côté backend. Cette vue est en lecture seule et complète les métriques par compte.
 
 ### `agent_api.pending_operations`
 
@@ -401,16 +386,9 @@ SELECT agent_api.classify_response(
 
 Une opposition crée automatiquement une exclusion et ne doit recevoir aucun brouillon. `meeting_confirmed=true` exige une confirmation explicite ; une réponse positive seule ne suffit pas.
 
-## Proposer un brouillon de réponse
+## Brouillons de réponse
 
-```sql
-SELECT agent_api.propose_reply_draft(
-  $source_message_id,
-  'Re: objet existant',
-  'Réponse proposée, sans engagement ni information inventée.',
-  'reply-draft:source-message-id:v1'
-) AS request_id;
-```
+Suivre uniquement le cycle des itérations de réponse documenté plus bas. La dernière itération déclenche la demande selon le mode de la campagne.
 
 Le backend crée ensuite, de façon asynchrone, un brouillon dans le Gmail principal lorsqu'il est configuré ; sinon il utilise le compte expéditeur de la conversation. Ne jamais dire que le brouillon existe avant que `agent_api.pending_operations` ne le signale plus et que l'application confirme l'état `created`. La vérification réelle du fil et de l'alias Gmail reste une étape de recette externe.
 
@@ -554,7 +532,7 @@ binaire dont `text` est nul. Les pièces jointes sont figées au début du cycle
 Une campagne automatique peut limiter `reply_auto_scope` à `first` : seule la
 réponse au premier message humain du prospect peut être automatique. Les
 échanges suivants suivent les mêmes étapes, mais se terminent en brouillons
-Gmail. Les messages automatiques connus ne comptent pas comme premier échange.
+dans la boîte prévue par le backend. Les messages automatiques connus ne comptent pas comme premier échange.
 Le backend décide du mode ; ne jamais tenter de forcer l'envoi. `all` conserve
 le mode automatique pour les échanges suivants. Restreindre `all` à `first`
 retire de la file les réponses ultérieures non encore parties et conserve leur
@@ -563,14 +541,14 @@ texte en demandes de brouillon. Ne pas recréer une étape déjà archivée.
 
 ### Fiabilité de la synchronisation et des réponses (039)
 
-La création et la reprise d'un brouillon Gmail appartiennent uniquement à
+La création et la reprise d’un brouillon appartiennent uniquement à
 `sync-drafts`. Un échec est repris avec la même demande et le même identifiant ;
 ne recréer ni cycle IA ni demande de brouillon pour le contourner. Un brouillon
-modifié manuellement est conservé ; un brouillon supprimé dans Gmail n'est pas
+modifié manuellement est conservé ; un brouillon supprimé dans la messagerie n'est pas
 recréé automatiquement. Une réponse plus récente rend l'ancienne proposition
 obsolète, sans effacer les passes IA ni les messages envoyés.
 
-Le backend relit directement les échanges Gmail concernés avant chaque relance
+Le backend relit directement les échanges concernés dans Gmail ou Zimbra avant chaque relance
 R1–R5 et réponse automatique, indépendamment des curseurs de rattrapage. Le
 contrôle est lié au bail du job et revérifié avant SMTP. Une panne de lecture
 reporte l'opération, sans consommer les tentatives SMTP. Ne pas lever ce contrôle
@@ -749,19 +727,19 @@ leur identifiant, date de réception, texte complet et `char_length(btrim(body_t
 Ne jamais reprendre un ancien diagnostic « contenu vide » sans cette lecture.
 Si le texte est vide, vérifier la même source dans `reply_conversation_messages`.
 Un contenu toujours indisponible est un blocage de lecture backend, pas la preuve
-que le mail Gmail est vide. Le signaler dans le compte rendu final avec source,
+que le message est vide. Le signaler dans le compte rendu final avec source,
 ancienneté et intervention nécessaire, et poursuivre les autres réponses lisibles.
 Ne pas inventer de qualification pour vider la file.
 
 Avant clôture, relire `unanalyzed_responses`, `pending_reply_iterations` et
 `pending_operations` ; consigner les sources restantes et leurs blocages.
-Distinguer analyse, passe achevée, demande de brouillon, confirmation technique
-Gmail et envoi. L'absence dans `pending_operations` ne prouve pas à elle seule
+Distinguer analyse, passe achevée, demande de brouillon, création confirmée dans la messagerie
+et envoi. L'absence dans `pending_operations` ne prouve pas à elle seule
 la création d'un brouillon. Ne pas recréer une réponse après un envoi manuel.
 La fréquence et le maximum d'une passe par source et par exécution sont conservés.
 
 Un statut `sent_manually` ou `technical_confirmation` issu d'une ancienne
 synchronisation ne suffit pas à attribuer une action à l'utilisateur. En cas de
-contradiction signalée, demander une vérification backend des dossiers Gmail ;
+contradiction signalée, demander une vérification backend des dossiers Gmail ou Zimbra.
 ne jamais présenter From=self, All Mail ou la Date d'un brouillon comme preuve
 humaine d'envoi. Un identifiant de brouillon n'est pas une confirmation d'envoi.

@@ -53,6 +53,9 @@ it("stores only the mailbox password with a provider-bound kind and omits it fro
 });
 it.each([
   { role: "primary" },
+  { trulyStatus: "disconnected", kernelDaily: true },
+  { deliveryMode: "off", trulyStatus: "unknown", kernelDaily: true },
+  { kernelDaily: true, kernelProfile: "other-profile" },
   { role: "test_inbox" },
   { role: "test_inbox", deliveryMode: "off", trulyStatus: "unknown" },
   { stopped: "bobwork" },
@@ -76,8 +79,16 @@ it("never reuses a saved secret across providers or identities", async () => {
 it("enables local tracking without a legacy acknowledgement or credential rotation", async () => {
   mocks.one.mockResolvedValueOnce(stored).mockResolvedValueOnce({ id });
   expect((await call("mail-accounts/" + id, { ...base, version: 3 }, "PATCH")).status).toBe(200);
-  expect(mocks.one.mock.calls[1][1].slice(13)).toEqual(["trulyinbox", "connected", id, 3]);
+  expect(mocks.one.mock.calls[1][1].slice(13)).toEqual(["trulyinbox", "connected", null, id, 3]);
   expect(mocks.store).not.toHaveBeenCalled();
+});
+it("derives the profile from the mailbox only on opt-in and clears it on revocation", async () => {
+  mocks.one.mockResolvedValueOnce({ id });
+  expect((await call("mail-accounts", { ...base, email: "Ops.Test+1@example.invalid", kernelDaily: true, appPassword: "demo password" })).status).toBe(201);
+  expect(mocks.one.mock.calls[0][1][15]).toBe("ops.test_2b_1_at_example.invalid");
+  mocks.one.mockResolvedValueOnce({ ...stored, kernel_enabled: true }).mockResolvedValueOnce({ id });
+  expect((await call("mail-accounts/" + id, { ...base, version: 3, kernelDaily: false }, "PATCH")).status).toBe(200);
+  expect(mocks.one.mock.calls[2][1][15]).toBeNull();
 });
 it("rejects obsolete receiver destinations", async () => {
   const request = { providerId: id, senderAccountId: id, testInboxId: id, idempotencyKey: "test-once" };

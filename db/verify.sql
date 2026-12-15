@@ -31,7 +31,7 @@ SELECT to_regnamespace('app') IS NOT NULL
    AND to_regnamespace('agent_api') IS NOT NULL
    AND to_regnamespace('audit') IS NOT NULL AS all_schemas_exist;
 
-SELECT count(*) = 56 AS all_migrations_registered
+SELECT count(*) = 57 AS all_migrations_registered
 FROM app.schema_migrations
 WHERE version IN (
   '001_foundation',
@@ -89,7 +89,8 @@ WHERE version IN (
   '053_deliverability_modes',
   '054_truly_kernel',
   '055_mail_accounts',
-  '056_mail_setup'
+  '056_mail_setup',
+  '057_agent_reporting'
 );
 
 SELECT EXISTS (
@@ -178,7 +179,7 @@ WHERE table_schema = 'app'
 SELECT NOT EXISTS (
   -- A live database may already have scheduled campaigns. Check the migration transaction.
   SELECT 1 FROM app.outbox_jobs j JOIN app.schema_migrations m ON j.xmin=m.xmin
-  WHERE m.version IN ('055_mail_accounts','056_mail_setup')
+  WHERE m.version IN ('055_mail_accounts','056_mail_setup','057_agent_reporting')
 ) AS migration_created_no_outbound_work;
 
 SELECT NOT EXISTS (
@@ -483,3 +484,12 @@ SELECT NOT EXISTS(SELECT 1 FROM app.gmail_accounts WHERE delivery_mode NOT IN ('
   AND NOT has_table_privilege('prospection95_agent','app.gmail_accounts','SELECT')
   AND NOT has_table_privilege('prospection95_crm','app.truly_daily','INSERT')
   AS mail_transition_guarded;
+
+SELECT bool_and(has_table_privilege('prospection95_agent',v,'SELECT')
+  AND NOT has_table_privilege('prospection95_agent',v,'INSERT,UPDATE,DELETE')
+  AND NOT has_table_privilege('prospection95_crm',v,'SELECT'))
+  AND NOT has_table_privilege('prospection95_agent','app.campaign_prospects','SELECT')
+  AND NOT EXISTS(SELECT FROM information_schema.columns WHERE table_schema='agent_api'
+    AND table_name IN ('truly_tracking','truly_observations') AND column_name IN ('binding','kernel_profile_id','credential_id'))
+  AS scheduled_reporting_is_scoped
+FROM unnest(ARRAY['agent_api.truly_tracking','agent_api.truly_observations','agent_api.daily_sourcing']) AS views(v);

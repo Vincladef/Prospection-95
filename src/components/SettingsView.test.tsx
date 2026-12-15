@@ -98,6 +98,7 @@ describe("SettingsView Gmail V53", () => {
       await screen.findByText("✓ Prompt copié");
       const prompt = writeText.mock.calls[0][0];
       expect(prompt).toContain(account.email);
+      expect(prompt).toContain("sender_at_example.com");
       expect(prompt).toContain(account.displayName);
       expect(prompt).toContain("connexion Google");
       expect(prompt).not.toContain("ovh.net");
@@ -105,11 +106,13 @@ describe("SettingsView Gmail V53", () => {
       expect(apiMocks.saveMailAccount).not.toHaveBeenCalled();
       expect(document.querySelectorAll(".v15-step.complete")).toHaveLength(2);
       fireEvent.change(screen.getByLabelText("État déclaré dans TrulyInbox"), { target: { value: "active" } });
+      expect(screen.getByLabelText(/Relevé quotidien par Kernel/)).not.toBeChecked();
+      fireEvent.click(screen.getByLabelText(/Relevé quotidien par Kernel/));
       expect(document.querySelectorAll(".v15-step.complete")).toHaveLength(3);
       expect(document.querySelectorAll(".v16-progress-bars .complete")).toHaveLength(3);
       fireEvent.click(screen.getByText("Enregistrer les modifications"));
       await waitFor(() => expect(apiMocks.saveMailAccount).toHaveBeenCalledWith(
-        expect.objectContaining({ deliveryMode: "trulyinbox", trulyStatus: "active" }), account.id,
+        expect.objectContaining({ deliveryMode: "trulyinbox", trulyStatus: "active", kernelDaily: true }), account.id,
       ));
     } finally {
       vi.unstubAllGlobals();
