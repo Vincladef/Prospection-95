@@ -167,21 +167,22 @@ export default async function syncMailboxes(_request: Request, _context: Context
         failures++;
       }
     }
-    // A follow-up invocation can arrive during the two-minute claim lock.
-    // Keep a real unfinished page eligible after that lock, without treating
-    // old failures as an endless backlog.
-    if (exhausted && !hasMore) {
-      const pending = await sqlOne<{ pending: boolean }>(`
-        select exists (
-          select 1 from app.imap_cursors c join app.gmail_accounts a on a.id = c.account_id
-          where a.deleted_at is null and a.status in ('active','suspended') and a.credential_id is not null
-            and c.caught_up_at is null and c.consecutive_failures = 0
-            and c.last_attempt_at >= clock_timestamp() - interval '2 minutes'
-        ) as pending`);
-      hasMore = !!pending?.pending;
+    // A page is not claimable until two minutes after its last write. Use
+    // the first actual deadline across overlapping batches, including when
+    // another invocation has already claimed the remaining work.
+    let nextPageAt = 0;
+    if (exhausted && !recoveredReplies) {
+      const row = await sqlOne<{ next_page_at: string | null }>(`
+        select min(c.last_attempt_at + interval '2 minutes') as next_page_at
+        from app.imap_cursors c join app.gmail_accounts a on a.id = c.account_id
+        where a.deleted_at is null and a.status in ('active','suspended') and a.credential_id is not null
+          and c.caught_up_at is null and c.consecutive_failures = 0
+          and c.last_attempt_at >= clock_timestamp() - interval '2 minutes'`);
+      if (row?.next_page_at) nextPageAt = Date.parse(row.next_page_at);
     }
-    const catchup = !exhausted || hasMore;
-    if (catchup) await workerGovernor.keepActive("mailboxes");
+    const catchup = !exhausted || hasMore || !!nextPageAt;
+    if (nextPageAt > Date.now() + 1_000) await workerGovernor.rest("mailboxes", nextPageAt);
+    else if (catchup) await workerGovernor.keepActive("mailboxes");
     else await workerGovernor.rest("mailboxes");
     const summary = { claimed: visited.length, failures, fetched, recorded, recoveredReplies, catchup, interactive };
     console.info("worker_mailbox_sync", summary);

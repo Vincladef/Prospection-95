@@ -75,7 +75,7 @@ describe("idle workers and bounded catch-up", () => {
   });
   it("isolates rejected logins, finishes healthy folders and rests even on partial failure", async () => {
     vi.mocked(sqlOne).mockResolvedValueOnce(box("a")).mockResolvedValueOnce(box("b"))
-      .mockResolvedValueOnce(null).mockResolvedValueOnce({ pending: false });
+      .mockResolvedValueOnce(null).mockResolvedValueOnce({ next_page_at: null });
     vi.mocked(fetchMailboxDelta).mockRejectedValueOnce(Object.assign(new Error("redacted"), { authenticationFailed: true }))
       .mockResolvedValueOnce({ uidValidity: "1", lastUid: 2, messages: [], resetRequired: false, hasMore: false });
     const result = await mailboxes(request(), context);
@@ -86,11 +86,16 @@ describe("idle workers and bounded catch-up", () => {
     expect(workerGovernor.rest).toHaveBeenCalledWith("mailboxes");
     expect(workerGovernor.keepActive).not.toHaveBeenCalled();
   });
-  it("preserves catch-up when the next minute is still inside a cursor cooldown", async () => {
-    vi.mocked(sqlOne).mockResolvedValueOnce(null).mockResolvedValueOnce({ pending: true });
-    await mailboxes(request(), context);
-    expect(workerGovernor.keepActive).toHaveBeenCalledWith("mailboxes");
-    expect(workerGovernor.rest).not.toHaveBeenCalled();
+  it.each([true, false])("waits for the earliest pending page, including overlapping batches (owned=%s)", async ownPage => {
+    const due = Date.now() + 95_000;
+    if (ownPage) {
+      vi.mocked(sqlOne).mockResolvedValueOnce(box("a"));
+      vi.mocked(fetchMailboxDelta).mockResolvedValueOnce({ uidValidity: "1", lastUid: 2, messages: [], resetRequired: false, hasMore: true });
+    }
+    vi.mocked(sqlOne).mockResolvedValueOnce(null).mockResolvedValueOnce({ next_page_at: new Date(due).toISOString() });
+    expect(await (await mailboxes(request(), context)).json()).toMatchObject({ catchup: true });
+    expect(workerGovernor.rest).toHaveBeenCalledWith("mailboxes", due);
+    expect(workerGovernor.keepActive).not.toHaveBeenCalled();
   });
   it("stops immediately on a Neon quota failure without marking the account or overwriting the backoff", async () => {
     const quota = { code: "53000" };

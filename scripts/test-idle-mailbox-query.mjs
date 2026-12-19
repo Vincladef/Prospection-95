@@ -105,6 +105,15 @@ assert.notEqual(claim(false)[0].split(",")[3], "INBOX", "A folder error leaves o
 writeCursor("syncOneMailbox", ["'" + a + "'", "'INBOX'", "1", "44", "true"]);
 assert.deepEqual(sql(`select last_uid,consecutive_failures,last_error_code from app.imap_cursors
   where account_id='${a}' and mailbox_name='INBOX'`), ["44,0,"]);
+const nextPageSql = source.match(/sqlOne<\{ next_page_at:[^>]+>\(`([\s\S]*?)`\)/)[1];
+const nextPage = () => sql(nextPageSql.replaceAll("clock_timestamp()", "app.fixture_clock()") + ";");
+sql(`update app.imap_cursors set caught_up_at=null, last_attempt_at=app.fixture_clock()-interval '30 seconds';
+  update app.imap_cursors set last_attempt_at=app.fixture_clock()-interval '90 seconds' where account_id='${b}';
+  update app.imap_cursors set consecutive_failures=1,last_attempt_at=app.fixture_clock()-interval '110 seconds'
+    where mailbox_name='INBOX'`);
+assert.equal(new Date(nextPage()[0]).toISOString(), "2026-11-19T08:10:30.000Z", "First unblocked page, excluding failures");
+sql("update app.imap_cursors set caught_up_at=app.fixture_clock() where consecutive_failures=0;");
+assert.deepEqual(nextPage(), [], "Failed folders alone must not trigger early wakeups");
 console.log("PostgreSQL 17 mailbox claims: multiple accounts, idle suppression, interactive refresh, history catch-up and cooldown passed");
 
 const dispatchSource = readFileSync("netlify/functions/dispatch-outbox.mts", "utf8");

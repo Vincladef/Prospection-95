@@ -243,8 +243,9 @@ pas de conclure à un mauvais mot de passe.
 - Le passage à vide regroupe jusqu’à 40 dossiers avec le même budget de
   150 secondes pour lancer les opérations. Les mises à jour du curseur et
   du compte utilisent une seule requête atomique. Un échec reste visible
-  lorsqu’un autre dossier réussit. Les pages incomplètes peuvent reprendre
-  après le délai de réservation. Les erreurs de quota gardent le délai de 15 minutes.
+  lorsqu’un autre dossier réussit. La prochaine page attend la première
+  échéance de réservation disponible, sans sonder Neon pendant les deux
+  minutes de verrouillage. Les erreurs de quota gardent le délai de 15 minutes.
 - Vérifier les logs `worker_mailbox_sync` (totaux sans contenu ni adresse),
   `worker_mailbox_failed`, `worker_idle_until` et `worker_idle_skip`. En cas de
   refus persistant, vérifier l’accès du compte dans les paramètres de
