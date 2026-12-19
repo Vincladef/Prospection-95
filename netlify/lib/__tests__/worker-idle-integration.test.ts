@@ -73,6 +73,41 @@ describe("idle workers and bounded catch-up", () => {
     expect(workerGovernor.rest).toHaveBeenCalledWith("mailboxes");
     expect(vi.mocked(sqlOne).mock.calls[1][1]).toEqual([false, ["a:INBOX"]]);
   });
+  it("isolates rejected logins, finishes healthy folders and rests even on partial failure", async () => {
+    vi.mocked(sqlOne).mockResolvedValueOnce(box("a")).mockResolvedValueOnce(box("b"))
+      .mockResolvedValueOnce(null).mockResolvedValueOnce({ pending: false });
+    vi.mocked(fetchMailboxDelta).mockRejectedValueOnce(Object.assign(new Error("redacted"), { authenticationFailed: true }))
+      .mockResolvedValueOnce({ uidValidity: "1", lastUid: 2, messages: [], resetRequired: false, hasMore: false });
+    const result = await mailboxes(request(), context);
+    expect(await result.json()).toMatchObject({ ok: false, code: "imap_auth_failed", failures: 1, claimed: 2, catchup: false });
+    expect(sqlQuery).toHaveBeenCalledWith(expect.stringContaining("with failed as"), ["a", "INBOX", "imap_auth_failed"]);
+    expect(sqlQuery).toHaveBeenCalledWith(expect.stringContaining("with synced as"), ["b", "INBOX", "1", 2, true]);
+    expect(recordMailboxMessages).toHaveBeenCalledTimes(1);
+    expect(workerGovernor.rest).toHaveBeenCalledWith("mailboxes");
+    expect(workerGovernor.keepActive).not.toHaveBeenCalled();
+  });
+  it("preserves catch-up when the next minute is still inside a cursor cooldown", async () => {
+    vi.mocked(sqlOne).mockResolvedValueOnce(null).mockResolvedValueOnce({ pending: true });
+    await mailboxes(request(), context);
+    expect(workerGovernor.keepActive).toHaveBeenCalledWith("mailboxes");
+    expect(workerGovernor.rest).not.toHaveBeenCalled();
+  });
+  it("stops immediately on a Neon quota failure without marking the account or overwriting the backoff", async () => {
+    const quota = { code: "53000" };
+    vi.mocked(sqlOne).mockResolvedValueOnce(box("a"));
+    vi.mocked(fetchMailboxDelta).mockRejectedValueOnce(quota);
+    await mailboxes(request(), context);
+    expect(workerGovernor.quotaFailure).toHaveBeenCalledWith("mailboxes", quota);
+    expect(sqlQuery).not.toHaveBeenCalled();
+    expect(workerGovernor.rest).not.toHaveBeenCalled();
+    expect(workerGovernor.keepActive).not.toHaveBeenCalled();
+  });
+  it("does not spin every minute when a claim cannot be read", async () => {
+    vi.mocked(sqlOne).mockRejectedValueOnce(new Error("offline"));
+    expect(await (await mailboxes(request(), context)).json()).toMatchObject({ ok: false });
+    expect(workerGovernor.rest).toHaveBeenCalledWith("mailboxes");
+    expect(fetchMailboxDelta).not.toHaveBeenCalled();
+  });
   it("continues on the minute schedule while an IMAP history still has pages", async () => {
     vi.mocked(sqlOne).mockResolvedValueOnce(box("a")).mockResolvedValueOnce(null);
     vi.mocked(fetchMailboxDelta).mockResolvedValue({ uidValidity: "1", lastUid: 1, messages: [], resetRequired: false, hasMore: true });

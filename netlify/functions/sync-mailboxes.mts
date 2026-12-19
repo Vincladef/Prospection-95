@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { IDLE_CHECK_INTERVAL, workerGovernor } from "../lib/worker-idle.mts";
+import { IDLE_CHECK_INTERVAL, isQuotaFailure, workerGovernor } from "../lib/worker-idle.mts";
 import type { Config, Context } from "@netlify/functions";
 import { sqlOne, sqlQuery } from "../lib/db.mts";
 import { fetchMailboxDelta } from "../lib/imap.mts";
@@ -27,6 +27,9 @@ async function claimMailbox(interactive: boolean, visited: string[]): Promise<Cl
                where m.sender_account_id = a.id and m.technical_confirmation),
                clock_timestamp() - interval '7 days') as recent_since
       from app.gmail_accounts a
+      cross join (select case when $1::boolean then clock_timestamp() - interval '2 minutes'
+        else date_bin(interval '${IDLE_CHECK_INTERVAL}', clock_timestamp(), '2000-01-01'::timestamptz)
+        end as cutoff) window_start
       cross join lateral (
         select mailbox_name from (values ('INBOX'), ('__SENT__'), ('__LIVE_ALL__'), ('__LIVE_SENT__'), ('__UNIFIED_ALL__')) boxes(mailbox_name)
         where (boxes.mailbox_name in ('INBOX','__UNIFIED_ALL__') or a.role in ('sender','primary'))
@@ -37,9 +40,14 @@ async function claimMailbox(interactive: boolean, visited: string[]): Promise<Cl
         and a.credential_id is not null
         and (c.last_attempt_at is null or c.last_attempt_at < clock_timestamp() - interval '2 minutes')
         and not ((a.id::text || ':' || box.mailbox_name) = any($2::text[]))
-        and (c.last_success_at is null or c.caught_up_at is null or c.last_success_at <
-          case when $1::boolean then clock_timestamp() - interval '2 minutes'
-            else date_bin(interval '${IDLE_CHECK_INTERVAL}', clock_timestamp(), '2000-01-01'::timestamptz) end)
+        -- A failed folder is retried in the next shared window, even if its
+        -- history is incomplete. Authentication failures affect all folders.
+        and (coalesce(c.consecutive_failures, 0) = 0 or c.last_attempt_at is null
+          or c.last_attempt_at < window_start.cutoff)
+        and not exists (select 1 from app.imap_cursors failed
+          where failed.account_id = a.id and failed.last_error_code = 'imap_auth_failed'
+            and failed.last_attempt_at >= window_start.cutoff)
+        and (c.last_success_at is null or c.caught_up_at is null or c.last_success_at < window_start.cutoff)
       order by (box.mailbox_name='INBOX') desc, c.last_success_at nulls first, a.last_sync_at nulls first, a.created_at
       for update of a skip locked limit 1
     ), claimed as (
@@ -60,22 +68,19 @@ async function claimMailbox(interactive: boolean, visited: string[]): Promise<Cl
   `, [interactive, [...visited]]);
 }
 
-async function syncOneMailbox(worker: string, interactive: boolean, visited: string[]): Promise<Response> {
-  let claimed: ClaimedMailbox | null = null;
-  try {
-    claimed = await claimMailbox(interactive, visited);
-    if (!claimed) return workerResult(worker, { ok: true, claimed: 0 });
-    const delta = await fetchMailboxDelta({
-      email: claimed.email,
-      credentialId: claimed.credential_id,
-      cursor: { mailbox: claimed.mailbox_name, uidValidity: claimed.uidvalidity, lastUid: Number(claimed.last_uid ?? 0) },
-      maxMessages: claimed.mailbox_name.startsWith("__LIVE_") ? 50 : 10,
-      bootstrapSince: claimed.mailbox_name.startsWith("__LIVE_") ? new Date(claimed.recent_since) : undefined,
-    });
-    const recorded = await recordMailboxMessages({ id: claimed.account_id, email: claimed.email,
-      credentialId: claimed.credential_id }, delta.messages,
-      claimed.mailbox_name === "__SENT__" || claimed.mailbox_name === "__LIVE_SENT__");
-    await sqlQuery(`
+async function syncOneMailbox(claimed: ClaimedMailbox) {
+  const delta = await fetchMailboxDelta({
+    email: claimed.email,
+    credentialId: claimed.credential_id,
+    cursor: { mailbox: claimed.mailbox_name, uidValidity: claimed.uidvalidity, lastUid: Number(claimed.last_uid ?? 0) },
+    maxMessages: claimed.mailbox_name.startsWith("__LIVE_") ? 50 : 10,
+    bootstrapSince: claimed.mailbox_name.startsWith("__LIVE_") ? new Date(claimed.recent_since) : undefined,
+  });
+  const recorded = await recordMailboxMessages({ id: claimed.account_id, email: claimed.email,
+    credentialId: claimed.credential_id }, delta.messages,
+    claimed.mailbox_name === "__SENT__" || claimed.mailbox_name === "__LIVE_SENT__");
+  await sqlQuery(`
+    with synced as (
       insert into app.imap_cursors
         (account_id, mailbox_name, uidvalidity, last_uid, last_success_at, last_attempt_at, consecutive_failures, caught_up_at)
       values ($1::uuid, $2, $3::bigint, $4::bigint, clock_timestamp(), clock_timestamp(), 0, case when $5 then clock_timestamp() else null end)
@@ -87,30 +92,31 @@ async function syncOneMailbox(worker: string, interactive: boolean, visited: str
         last_error_code = null, consecutive_failures = 0,
         caught_up_at = case when $5 then clock_timestamp() else null end,
         version = app.imap_cursors.version + 1, updated_at = clock_timestamp()
-    `, [claimed.account_id, claimed.mailbox_name, delta.uidValidity, delta.lastUid, delta.hasMore === false]);
-    await sqlQuery(
-      `update app.gmail_accounts set last_sync_at = clock_timestamp(), last_error_code = null
-       where id = $1::uuid`,
-      [claimed.account_id],
-    );
-    return workerResult(worker, { ok: true, accountId: claimed.account_id, mailboxName: claimed.mailbox_name, fetched: delta.messages.length, recorded, resetRequired: delta.resetRequired, hasMore: delta.hasMore !== false });
-  } catch (error) {
-    await workerGovernor.quotaFailure("mailboxes", error);
-    if (claimed) {
-      const code = String((error as { code?: unknown }).code ?? (error as Error).name ?? "imap_sync_failed").slice(0, 120);
-      await sqlQuery(`
-        update app.imap_cursors set last_error_code = $3, consecutive_failures = consecutive_failures + 1,
-          last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
-        where account_id = $1::uuid and mailbox_name = $2
-      `, [claimed.account_id, claimed.mailbox_name, code]).catch(() => undefined);
-      await sqlQuery(
-        `update app.gmail_accounts set last_error_code = $2, last_error_at = clock_timestamp()
-         where id = $1::uuid`,
-        [claimed.account_id, code],
-      ).catch(() => undefined);
-    }
-    return workerFailure(worker, error);
-  }
+      returning account_id
+    )
+    update app.gmail_accounts set last_sync_at = clock_timestamp(), last_error_code = (
+      select last_error_code from app.imap_cursors where account_id = $1::uuid
+        and mailbox_name <> $2 and consecutive_failures > 0 order by last_attempt_at desc limit 1
+    ) where id in (select account_id from synced)
+  `, [claimed.account_id, claimed.mailbox_name, delta.uidValidity, delta.lastUid, delta.hasMore === false]);
+  return { fetched: delta.messages.length, recorded, hasMore: delta.hasMore !== false };
+}
+
+async function recordFailure(claimed: ClaimedMailbox, error: unknown) {
+  const detail = error as { authenticationFailed?: boolean; code?: string; name?: string };
+  const code = detail?.authenticationFailed ? "imap_auth_failed"
+    : String(detail?.code ?? detail?.name ?? "imap_sync_failed").slice(0, 120);
+  // Never advance the UID or mark an incomplete page as caught up.
+  await sqlQuery(`
+    with failed as (
+      update app.imap_cursors set last_error_code = $3, consecutive_failures = consecutive_failures + 1,
+        last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
+      where account_id = $1::uuid and mailbox_name = $2 returning account_id
+    )
+    update app.gmail_accounts set last_error_code = $3, last_error_at = clock_timestamp()
+      where id in (select account_id from failed)
+  `, [claimed.account_id, claimed.mailbox_name, code]);
+  return code;
 }
 
 export default async function syncMailboxes(_request: Request, _context: Context): Promise<Response> {
@@ -122,7 +128,7 @@ export default async function syncMailboxes(_request: Request, _context: Context
     // The same incremental cursors are processed in a bounded batch. A quiet
     // account cannot postpone all the other accounts until the next idle probe.
     const recoveredReplies = await recoverReplyContent().catch(async error => {
-      if ((error as {code?: string})?.code === "53000" || /your (?:account|project|account or project) has exceeded the quota/i.test(String((error as Error)?.message))) throw error;
+      if (isQuotaFailure(error)) throw error;
       console.error("reply_content_recovery_failed", { worker });
       return 0;
     });
@@ -141,22 +147,48 @@ export default async function syncMailboxes(_request: Request, _context: Context
     let fetched = 0;
     let recorded = 0;
     let exhausted = false;
-    const batchLimit = interactive ? 1 : 15;
+    let failures = 0;
+    let lastFailure: string | undefined;
+    // Cover the 31 configured cursors in one quiet invocation when possible.
+    const batchLimit = interactive ? 1 : 40;
     for (let index = 0; index < batchLimit && Date.now() - started < 150_000; index++) {
-      const response = await syncOneMailbox(worker, interactive, visited);
-      const result = await response.json() as { ok: boolean; claimed?: number; accountId?: string; mailboxName?: string; fetched?: number; recorded?: number; hasMore?: boolean; code?: string };
-      if (!result.ok) return workerResult(worker, { ...result });
-      if (result.claimed === 0) { exhausted = true; break; }
-      if (result.accountId && result.mailboxName) visited.push(result.accountId + ":" + result.mailboxName);
-      fetched += result.fetched ?? 0;
-      recorded += result.recorded ?? 0;
-      hasMore ||= !!result.hasMore;
+      const claimed = await claimMailbox(interactive, visited);
+      if (!claimed) { exhausted = true; break; }
+      visited.push(claimed.account_id + ":" + claimed.mailbox_name);
+      try {
+        const result = await syncOneMailbox(claimed);
+        fetched += result.fetched;
+        recorded += result.recorded;
+        hasMore ||= result.hasMore;
+      } catch (error) {
+        if (isQuotaFailure(error)) throw error;
+        lastFailure = await recordFailure(claimed, error);
+        console.error("worker_mailbox_failed", { worker, code: lastFailure });
+        failures++;
+      }
     }
-    if (!exhausted || hasMore) await workerGovernor.keepActive("mailboxes");
+    // A follow-up invocation can arrive during the two-minute claim lock.
+    // Keep a real unfinished page eligible after that lock, without treating
+    // old failures as an endless backlog.
+    if (exhausted && !hasMore) {
+      const pending = await sqlOne<{ pending: boolean }>(`
+        select exists (
+          select 1 from app.imap_cursors c join app.gmail_accounts a on a.id = c.account_id
+          where a.deleted_at is null and a.status in ('active','suspended') and a.credential_id is not null
+            and c.caught_up_at is null and c.consecutive_failures = 0
+            and c.last_attempt_at >= clock_timestamp() - interval '2 minutes'
+        ) as pending`);
+      hasMore = !!pending?.pending;
+    }
+    const catchup = !exhausted || hasMore;
+    if (catchup) await workerGovernor.keepActive("mailboxes");
     else await workerGovernor.rest("mailboxes");
-    return workerResult(worker, { ok: true, claimed: visited.length, mailboxes: visited.length, fetched, recorded, recoveredReplies, catchup: !exhausted || hasMore });
+    const summary = { claimed: visited.length, failures, fetched, recorded, recoveredReplies, catchup, interactive };
+    console.info("worker_mailbox_sync", summary);
+    return workerResult(worker, { ok: !failures, code: lastFailure, mailboxes: visited.length, ...summary });
   } catch (error) {
-    await workerGovernor.quotaFailure("mailboxes", error);
+    if (isQuotaFailure(error)) await workerGovernor.quotaFailure("mailboxes", error);
+    else await workerGovernor.rest("mailboxes");
     return workerFailure(worker, error);
   }
 }

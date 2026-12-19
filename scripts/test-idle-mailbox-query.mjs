@@ -31,12 +31,13 @@ sql(`
   create table app.gmail_accounts (
     id uuid primary key, email text, credential_id uuid, role text, status text, mail_provider text default 'gmail',
     deleted_at timestamptz, paused_at timestamptz, daily_limit integer not null default 10,
-    last_sync_at timestamptz, created_at timestamptz default app.fixture_clock()
+    last_sync_at timestamptz, last_error_code text, last_error_at timestamptz, created_at timestamptz default app.fixture_clock()
   );
   create table app.email_messages (sender_account_id uuid, smtp_accepted_at timestamptz, technical_confirmation boolean);
   create table app.imap_cursors (
     account_id uuid references app.gmail_accounts(id), mailbox_name text,
     uidvalidity bigint, last_uid bigint, last_attempt_at timestamptz,
+    last_error_code text, consecutive_failures integer not null default 0, updated_at timestamptz,
     last_success_at timestamptz, caught_up_at timestamptz, version integer default 1,
     primary key(account_id, mailbox_name)
   );
@@ -72,6 +73,38 @@ rows = claim(false);
 assert.equal(rows.length, 1);
 assert.ok(rows[0].startsWith(b + ","), "An incomplete cursor must continue within the same window");
 assert.deepEqual(claim(false), [], "A just-claimed cursor retains its cooldown");
+// Replay a broken sender alongside healthy folders, including a fresh worker
+// with an empty visited list and a lost Netlify idle hint.
+const writeCursor = (name, args) => {
+  const block = source.split("async function " + name + "(")[1].split("await sqlQuery(`")[1].split("`")[0];
+  sql(block.replaceAll("clock_timestamp()", "app.fixture_clock()")
+    .replace(/\$(\d+)/g, (_, n) => args[Number(n) - 1]) + ";");
+};
+sql(`update app.imap_cursors set last_attempt_at=app.fixture_clock()-interval '4 minutes',
+  last_success_at=app.fixture_clock()-interval '1 hour', caught_up_at=null, last_uid=42`);
+assert.ok(claim(false)[0].startsWith(a + ","));
+writeCursor("recordFailure", ["'" + a + "'", "'INBOX'", "'imap_auth_failed'"]);
+sql(`update app.imap_cursors set last_attempt_at=app.fixture_clock()-interval '3 minutes'
+  where account_id='${a}' and mailbox_name='INBOX'`);
+assert.deepEqual(sql(`select last_uid,consecutive_failures from app.imap_cursors
+  where account_id='${a}' and mailbox_name='INBOX'`), ["42,1"]);
+for (let i=0; i<5; i++) {
+  const row = claim(false)[0].split(",");
+  assert.equal(row[0], b, "Auth failure must isolate one sender only");
+  writeCursor("syncOneMailbox", ["'" + b + "'", "'" + row[3] + "'", "1", "43", "true"]);
+}
+assert.deepEqual(claim(false), [], "No repeat login for any folder in this window");
+assert.ok(claim(true)[0].startsWith(a + ","), "Interactive recovery after the cooldown");
+sql(`update app.imap_cursors set last_attempt_at=app.fixture_clock()-interval '15 minutes'
+  where account_id='${a}'`);
+assert.ok(claim(false)[0].startsWith(a + ","), "A new half-hour must retry automatically");
+writeCursor("recordFailure", ["'" + a + "'", "'INBOX'", "'ECONNRESET'"]);
+sql(`update app.imap_cursors set last_attempt_at=app.fixture_clock()-interval '3 minutes'
+  where account_id='${a}' and mailbox_name='INBOX'`);
+assert.notEqual(claim(false)[0].split(",")[3], "INBOX", "A folder error leaves other folders available");
+writeCursor("syncOneMailbox", ["'" + a + "'", "'INBOX'", "1", "44", "true"]);
+assert.deepEqual(sql(`select last_uid,consecutive_failures,last_error_code from app.imap_cursors
+  where account_id='${a}' and mailbox_name='INBOX'`), ["44,0,"]);
 console.log("PostgreSQL 17 mailbox claims: multiple accounts, idle suppression, interactive refresh, history catch-up and cooldown passed");
 
 const dispatchSource = readFileSync("netlify/functions/dispatch-outbox.mts", "utf8");

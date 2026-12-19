@@ -13,6 +13,11 @@ interface HintStore {
   setJSON(key: string, value: Hint, options?: { onlyIfNew: true } | { onlyIfMatch: string }): Promise<{ modified: boolean }>;
 }
 
+export function isQuotaFailure(error: unknown): boolean {
+  const detail = error as { code?: unknown; message?: unknown };
+  return detail?.code === "53000" || /your (?:account|project|account or project) has exceeded the quota/i.test(String(detail?.message ?? ""));
+}
+
 /** Hints control polling only. They never authorize an operation or replace a DB lease. */
 export function createWorkerGovernor(store: () => HintStore, now = Date.now) {
   const nextBoundary = (at: number) => (Math.floor(at / IDLE_CHECK_MS) + 1) * IDLE_CHECK_MS;
@@ -81,8 +86,7 @@ export function createWorkerGovernor(store: () => HintStore, now = Date.now) {
     keepActive(worker: IdleWorker) { return write(worker, "active", now() + ACTIVE_MS); },
     noteActivity() { return write("interactive", "active", now() + ACTIVE_MS); },
     async quotaFailure(worker: IdleWorker, error: unknown) {
-      const detail = error as { code?: unknown; message?: unknown };
-      if (detail?.code === "53000" || /your (?:account|project|account or project) has exceeded the quota/i.test(String(detail?.message ?? ""))) {
+      if (isQuotaFailure(error)) {
         await write(worker, "quota", now() + QUOTA_BACKOFF_MS);
       }
     },

@@ -214,3 +214,61 @@ Les futurs diagnostics peuvent réutiliser les fenêtres communes de travail.
 Lire uniquement les rapports arrivés à échéance, borner chaque lot, conserver
 le prochain contrôle connu et respecter les délais du fournisseur. Quand
 aucun travail n’est dû, appliquer le même repos que les autres workers.
+
+## Incident du 19 décembre 2026
+
+À 11 h 56 UTC, le projet totalisait 299 000 CU-secondes (83,056 CU-h)
+et 1 190 581 secondes actives (330,717 h) depuis le 1er décembre.
+La production tournait depuis le 16 à 14 h 50 UTC, sans suspension.
+L’autre endpoint était en veille depuis le 12. Le plafond de 0,25 CU et
+la [veille à cinq minutes](https://neon.com/docs/introduction/scale-to-zero)
+restent inchangés.
+
+Le 19 entre 11 h 30 et 11 h 51 UTC, les 22 appels successifs de
+`sync-mailboxes` ont tous journalisé `worker_failure`. À 11 h 53, trois
+curseurs d’un même compte Gmail totalisaient 4 115 échecs consécutifs.
+Le code quittait le lot au premier échec avant de publier le prochain repos.
+Le délai de deux minutes par dossier laissait les autres dossiers du même
+compte se relayer chaque minute. Des dossiers sains n’avaient plus été
+synchronisés depuis le 16. L’ancien code générique `Error` ne permettait
+pas de conclure à un mauvais mot de passe.
+
+### Comportement après correction
+
+- Une erreur de dossier conserve le dernier UID validé. Le lot continue
+  avec les autres dossiers. Un refus d’authentification identifié par
+  ImapFlow (`imap_auth_failed`) diffère les autres connexions de ce compte.
+  Les tentatives reprennent à la fenêtre suivante, à l’heure ou à la
+  demi-heure UTC. En mode interactif, le délai de deux minutes reste applicable.
+- Le passage à vide regroupe jusqu’à 40 dossiers avec le même budget de
+  150 secondes pour lancer les opérations. Les mises à jour du curseur et
+  du compte utilisent une seule requête atomique. Un échec reste visible
+  lorsqu’un autre dossier réussit. Les pages incomplètes peuvent reprendre
+  après le délai de réservation. Les erreurs de quota gardent le délai de 15 minutes.
+- Vérifier les logs `worker_mailbox_sync` (totaux sans contenu ni adresse),
+  `worker_mailbox_failed`, `worker_idle_until` et `worker_idle_skip`. En cas de
+  refus persistant, vérifier l’accès du compte dans les paramètres de
+  messagerie. Aucun changement de statut ou d’autorisation SMTP n’est automatique.
+
+### Mesure sans réveiller PostgreSQL
+
+Depuis une console d’exploitation disposant de `NEON_API_KEY`, enregistrer
+un relevé hors Git puis comparer après 24 h et après une semaine représentative,
+dans la même période de facturation. Avec un proxy et Node 24, ajouter
+`--use-env-proxy` après `node`.
+
+```sh
+mkdir -p work
+node scripts/neon-usage.mjs > work/neon-start.json
+node scripts/neon-usage.mjs work/neon-start.json
+```
+
+Le script lit uniquement les compteurs projet et les états des endpoints
+via HTTPS. Les compteurs peuvent être décalés. La projection extrapole
+la différence à toute la durée du mois à partir de 24 h d’observation.
+Elle inclut les branches de validation. Sur 31 jours, viser moins de
+1,613 CU-h par jour, soit 6 h 27 actives à 0,25 CU. Deux réveils de six
+minutes par heure représenteraient 37,2 CU-h hors trafic supplémentaire.
+Pour décembre, le solde de 16,94 CU-h au 19 à midi laisse environ 1,35 CU-h
+par jour jusqu’au renouvellement. Ce budget est plus serré que la cible
+du mois suivant. Ne pas utiliser de ping SQL pour surveiller la veille.
