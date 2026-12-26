@@ -1,8 +1,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 
 const endpoint = "https://api.onkernel.com/browsers";
-const expected = Buffer.from("aea05d5a5f5649c788d239d85d8251c2e9aa8da1ed321ea537d4dc02f6b78aab", "hex");
-const expires = Date.parse("2026-12-26T15:00:00Z");
+const expected = Buffer.from("a9ed3b1a8f3e599811f3aca5ec5ab77a7991213f909a713f108c80c8c1f5fbee", "hex");
+const expires = Date.parse("2026-12-26T14:15:00Z");
 
 function reply(status, result) {
   return Response.json({ result }, {
