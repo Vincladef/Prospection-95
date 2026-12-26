@@ -493,3 +493,9 @@ SELECT bool_and(has_table_privilege('prospection95_agent',v,'SELECT')
     AND table_name IN ('truly_tracking','truly_observations') AND column_name IN ('binding','kernel_profile_id','credential_id'))
   AS scheduled_reporting_is_scoped
 FROM unnest(ARRAY['agent_api.truly_tracking','agent_api.truly_observations','agent_api.daily_sourcing']) AS views(v);
+
+SELECT to_regclass('agent_api.truly_rest_coverage') IS NOT NULL
+ AND has_function_privilege('prospection95_app','app.claim_truly_rest()','EXECUTE')
+ AND NOT has_function_privilege('prospection95_agent','app.claim_truly_rest()','EXECUTE')
+ AND NOT has_table_privilege('prospection95_agent','app.truly_kernel_reports','SELECT')
+ AS truly_rest_uses_restricted_runtime;
