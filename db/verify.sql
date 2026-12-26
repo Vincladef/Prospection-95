@@ -31,7 +31,7 @@ SELECT to_regnamespace('app') IS NOT NULL
    AND to_regnamespace('agent_api') IS NOT NULL
    AND to_regnamespace('audit') IS NOT NULL AS all_schemas_exist;
 
-SELECT count(*) = 57 AS all_migrations_registered
+SELECT count(*) = 59 AS all_migrations_registered
 FROM app.schema_migrations
 WHERE version IN (
   '001_foundation',
@@ -90,7 +90,9 @@ WHERE version IN (
   '054_truly_kernel',
   '055_mail_accounts',
   '056_mail_setup',
-  '057_agent_reporting'
+  '057_agent_reporting',
+  '058_truly_kernel_retry',
+  '059_truly_kernel_rest'
 );
 
 SELECT EXISTS (
