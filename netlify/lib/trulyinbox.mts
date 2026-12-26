@@ -95,7 +95,7 @@ export async function deliveryHistory(request: Request) {
         and day < (now() at time zone 'UTC')::date) as readings,
     (select coalesce(jsonb_agg(to_jsonb(r) order by r.at desc),'[]') from (
       select id,account_id,coalesce(observed_at,requested_at) as at,state,period,metrics,
-        case when run_id is null then 'manual' else 'kernel' end as source
+        case when run_id is null and rest_day is null then 'manual' else 'kernel' end as source
       from app.truly_kernel_reports where account_id=$1 and coalesce(observed_at,requested_at)>=now()-make_interval(days=>$2)) r) as reports,
     (select coalesce(jsonb_agg(to_jsonb(h) order by changed_at desc),'[]')
       from app.delivery_mode_history h where account_id=$1) as changes,

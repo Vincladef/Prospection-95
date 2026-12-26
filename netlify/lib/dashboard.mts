@@ -244,7 +244,7 @@ export async function loadDashboard(): Promise<Record<string, unknown>> {
     sqlQuery(`
       select ga.*, ga.kernel_until is not null as kernel_enabled,
              (select r.state from app.truly_kernel_reports r
-              where r.account_id=ga.id and r.binding=ga.kernel_binding and r.run_id is not null
+              where r.account_id=ga.id and r.binding=ga.kernel_binding and (r.run_id is not null or r.rest_day is not null)
               order by r.requested_at desc limit 1) as kernel_state,
              latest.observed_at as truly_at, policy.effective_daily_limit, policy.decision_id, policy.score as ai_score, policy.rationale as ai_rationale, policy.action as ai_action, policy.decided_at, policy.ai_daily_limit,
              decision_history.items as deliverability_decisions,

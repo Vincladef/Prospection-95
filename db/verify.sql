@@ -31,7 +31,7 @@ SELECT to_regnamespace('app') IS NOT NULL
    AND to_regnamespace('agent_api') IS NOT NULL
    AND to_regnamespace('audit') IS NOT NULL AS all_schemas_exist;
 
-SELECT count(*) = 57 AS all_migrations_registered
+SELECT count(*) = 59 AS all_migrations_registered
 FROM app.schema_migrations
 WHERE version IN (
   '001_foundation',
@@ -90,7 +90,9 @@ WHERE version IN (
   '054_truly_kernel',
   '055_mail_accounts',
   '056_mail_setup',
-  '057_agent_reporting'
+  '057_agent_reporting',
+  '058_truly_kernel_retry',
+  '059_truly_kernel_rest'
 );
 
 SELECT EXISTS (
@@ -493,3 +495,9 @@ SELECT bool_and(has_table_privilege('prospection95_agent',v,'SELECT')
     AND table_name IN ('truly_tracking','truly_observations') AND column_name IN ('binding','kernel_profile_id','credential_id'))
   AS scheduled_reporting_is_scoped
 FROM unnest(ARRAY['agent_api.truly_tracking','agent_api.truly_observations','agent_api.daily_sourcing']) AS views(v);
+
+SELECT to_regclass('agent_api.truly_rest_coverage') IS NOT NULL
+ AND has_function_privilege('prospection95_app','app.claim_truly_rest()','EXECUTE')
+ AND NOT has_function_privilege('prospection95_agent','app.claim_truly_rest()','EXECUTE')
+ AND NOT has_table_privilege('prospection95_agent','app.truly_kernel_reports','SELECT')
+ AS truly_rest_uses_restricted_runtime;
