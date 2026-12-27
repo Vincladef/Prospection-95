@@ -1,0 +1,33 @@
+import {createHash,timingSafeEqual} from "node:crypto";
+import {kernelApi} from "../lib/truly-rest.mts";
+const expires=1798364350267;
+const digest=Buffer.from("c4c542ed3fc1c3a3be425ea2f9371f44442befe9671975a68400a89f52055334","hex");
+const script="\nconst origin=\"https://my.trulyinbox.com\";\nconst good=()=>new URL(page.url()).origin===origin;\nconst poll=async(fn,loops=12)=>{for(let i=0;i<loops;i++){let x=await fn();if(x)return x;await page.waitForTimeout(300)}return null};\nconst shown=async(loc)=>{for(let i=0;i<Math.min(await loc.count(),6);i++){const x=loc.nth(i);if(await x.isVisible())return x;}return null;};\nconst click=async(x)=>x.click({timeout:2600});\nif(page.url()===\"about:blank\"){try{await page.goto(origin,{waitUntil:\"commit\",timeout:6000});}catch{}}\nif(!good())return {state:\"wrong_origin_or_sign_in\"};\nconst heading=page.getByRole(\"heading\",{name:email,exact:true});\nconst mailbox=async()=>Boolean(await shown(heading))||Boolean(await shown(page.getByText(email,{exact:true}).filter({visible:true})))&&/^\\/email-accounts\\/[^/]+/.test(new URL(page.url()).pathname);\nif(!await mailbox()){\n const nav=await poll(()=>shown(page.getByRole(\"link\",{name:/^email accounts$/i}).or(page.getByRole(\"button\",{name:/^email accounts$/i}))));\n if(nav)await click(nav);\n if(!good())return {state:\"wrong_origin_or_sign_in\"};\n const row=await poll(()=>shown(page.getByRole(\"row\").filter({has:page.getByText(email,{exact:true})})));\n const account=row?await shown(row.getByText(email,{exact:true})):null;\n if(account)await click(account);\n if(!await poll(mailbox,5)){\n  const a=await shown(page.getByText(/^\\s*Action Items(?:\\s*\\d+)?\\s*$/i));\n  if(a)await click(a);\n  const target=await poll(()=>shown(page.getByText(email,{exact:true})),8);\n  if(target&&good()){\n   const review=await target.evaluate(e=>{for(let p=e.parentElement,i=0;p&&i<7;p=p.parentElement,i++){const b=[...p.querySelectorAll(\"button,a\")].filter(x=>x.textContent.trim()===\"Review\"&&x.getClientRects().length);if(b.length===1)return true;}return false});\n   const b=await shown(page.getByRole(\"button\",{name:\"Review\",exact:true}).or(page.getByRole(\"link\",{name:\"Review\",exact:true})));\n   if(review&&b&&await page.getByRole(\"button\",{name:\"Review\",exact:true}).or(page.getByRole(\"link\",{name:\"Review\",exact:true})).count()===1)await click(b);\n  }\n }\n}\nif(!good()||!await poll(mailbox,7))return {state:\"mailbox_not_verified\",area:good()?new URL(page.url()).pathname.split(\"/\")[1]:null,signin:await page.locator(\"input[type=password]\").count()>0};\nconst record=await poll(()=>shown(page.getByRole(\"button\",{name:/fix dkim record/i}).or(page.getByText(\"DKIM record\",{exact:true}))),8);\nif(!record)return {state:\"dkim_controls_not_found\"};\nawait click(record);\nconst field=await poll(()=>shown(page.getByPlaceholder(/^e\\.g\\.\\s*mail$/i)),8);\nif(!field||!good())return {state:\"selector_field_not_found\",dkimMissing:await page.getByText(/DKIM record is missing/i).count()>0};\nconst results=[];\nfor(const selector of [\"ovhmo-selector-1\",\"ovhmo-selector-2\"]){\n const check=page.getByRole(\"button\",{name:\"Check\",exact:true});\n if(check.count&&await check.count()!==1)return {state:\"check_control_ambiguous\",results};\n await field.fill(selector);\n await click(check);\n const context=await poll(async()=>{\n  const text=(await page.locator(\"body\").innerText()).slice(-9000);\n  const lines=text.split(\"\\n\").map(x=>x.trim()).filter(x=>/^(?:[^ ]* )?(?:DKIM|Check|Selector|Domain blacklists|IP blacklists|Listed on)|selector .{0,80}(?:found|valid|missing)|(?:valid|found|missing|verified).{0,25}DKIM/i.test(x)).filter(x=>x.length<140).slice(-20);\n  if(lines.some(x=>/^Checking(?:[.…]+| DNS)?$/i.test(x)))return null;\n  const valid=lines.some(x=>/DKIM.{0,60}(?:valid|verified|found|published)|(?:valid|verified|found|published).{0,40}DKIM/i.test(x)&&!/not|missing|isn.t/i.test(x));\n  const missing=lines.some(x=>/no DKIM|DKIM.*(?:missing|not found|not published)|selector.*(?:missing|not found)/i.test(x));\n  return {valid,missing,lines};\n },10);\n results.push({selector,...context});\n if(context?.valid)return {state:\"dkim_verified\",results};\n if(!context?.missing)return {state:\"selector_check_submitted_unconfirmed\",results};\n}\nreturn {state:\"checks_submitted_not_verified\",results};\n";
+const json=(state,status=200)=>Response.json(state,{status,headers:{"cache-control":"no-store"}});
+export default async function (request,context){
+if(context?.deploy?.context!=="deploy-preview"||Date.now()>=expires)return json({state:"not_found"},404);
+const a=request.headers.get("authorization")??"";
+if(request.method!=="POST"||!/^Bearer [a-f0-9]{64}$/.test(a)||!timingSafeEqual(digest,createHash("sha256").update(a.slice(7)).digest()))return json({state:"unauthorized"},401);
+const key=Netlify.env.get("KERNEL_API_KEY")?.trim();
+if(!key)return json({state:"kernel_key_unavailable_in_preview"},503);
+let sid="",result={state:"not_started"},closed=true;
+try{
+const email=(await request.text()).trim();
+if(email!==["vincent.d","pro.denizdong.fr"].join("@"))return json({state:"invalid_scope"},400);
+const api=kernelApi(key);
+const list=await api("/profiles?limit=100");
+if(!list.ok)return json({state:"profiles_http_"+list.status},502);
+const j=await list.json(), profiles=Array.isArray(j)?j:j.items??j.profiles??j.data??[];
+const allowed=[email,email.replace("@","_at_"),email.split("@")[0]];
+const match=profiles.filter(x=>allowed.includes(x.name?.toLowerCase()));
+if(match.length!==1)return json({state:"profile_match_count",count:match.length},409);
+const b=await api("/browsers","POST",{headless:true,start_url:"https://my.trulyinbox.com/",profile:{id:match[0].id,save_changes:false},start_replay:false,challenge_handling:{enabled:false},timeout_seconds:82},12000);
+if(!b.ok)return json({state:"browser_http_"+b.status},502);
+sid=(await b.json()).session_id;
+if(!sid)return json({state:"browser_id_missing"},502);
+const x=await api("/browsers/"+encodeURIComponent(sid)+"/playwright/execute","POST",{code:"const email="+JSON.stringify(email)+";\n"+script,timeout_sec:39},41000);
+if(!x.ok)result={state:"playwright_http_"+x.status};
+else{const p=await x.json();result=p.success===false?{state:"browser_script_error",kind:String(p.error??"").match(/SyntaxError|TimeoutError|TypeError|ReferenceError/)?.[0]??null}:typeof p.result==="string"?JSON.parse(p.result):p.result??{state:"no_result"};}
+}catch(e){result={state:"operation_failed",kind:e?.name??null};}
+finally{if(sid){try{const d=await kernelApi(key)("/browsers/"+encodeURIComponent(sid),"DELETE",undefined,4200);closed=d.ok||d.status===404;}catch{closed=false;}}}
+return json({...result,closed});}
