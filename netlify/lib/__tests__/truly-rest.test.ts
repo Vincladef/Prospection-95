@@ -44,6 +44,34 @@ describe("TrulyInbox REST Kernel collection", () => {
       else Reflect.deleteProperty(globalThis, "document");
     }
   });
+  it("reads Analytics, then reopens an incomplete Overview without mixing the texts", async () => {
+    const initial = "Reputation score\nNot ready\nWarming up\nOutreach ready\nLast 7 days\nSent\n50\nSpam";
+    const second = "Reputation score\n97\nOutreach ready\nLast 7 days\nSent\n50\nSpam\n0%";
+    const analytics = "Email placement\nLast 7 days\nInbox\n50\nSpam\n0%";
+    let view="Overview", returned=false, url="https://my.trulyinbox.com/";
+    const clicks: string[]=[];
+    const original = Object.getOwnPropertyDescriptor(globalThis,"document");
+    const body = {get innerText(){return view==="Analytics"?analytics:returned?second:initial}};
+    Object.defineProperty(globalThis,"document",{configurable:true,value:{body,querySelector:()=>body}});
+    const page = {
+      url:()=>url, goto:async(u:string)=>{url=u},waitForTimeout:async()=>{},
+      getByRole:(role:string,options:{name?:unknown})=>{
+        const name=options.name;
+        return {count:async()=>1,first:()=>({isVisible:async()=>role==="tab"&&typeof name==="string",
+          click:async()=>{if(typeof name==="string"){clicks.push(name);view=name;returned=returned||name==="Overview";}}})};
+      },
+      evaluate:(f:()=>unknown,arg?:unknown)=>arg?{href:"/email-accounts/7",measures:{}}:f(),
+    };
+    try {
+      const reading = await new Function("page","email","return (async()=>{"+trulyReader+"})()")(page,claim.email);
+      expect(clicks).toEqual(["Analytics","Overview"]);
+      expect(reading.snapshot).toContain("[Overview 7d visible]\n[Overview]\n"+second);
+      expect(reading.snapshot).toContain("[Analytics]\n"+analytics);
+    } finally {
+      if(original)Object.defineProperty(globalThis,"document",original);
+      else Reflect.deleteProperty(globalThis,"document");
+    }
+  });
   it("does not infer spam from deliverability or accept bad denominators", () => {
     expect(normalizeReading({ state: "mailbox_verified", measures: { Deliverability: "93%" } }).state).toBe("no_data");
     expect(normalizeReading({ state: "mailbox_verified", report: { sent: 1, spam: 2 } }).state).toBe("no_data");
