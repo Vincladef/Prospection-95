@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { collectTruly, normalizeReading } from "../truly-rest.mts";
+import { trulyReader } from "../truly-rest-reader.mts";
 
 const claim = { ticket: "fixture-ticket", profile_id: "fixture_at_example.org", email: "fixture@example.org" };
 
@@ -17,6 +18,31 @@ describe("TrulyInbox REST Kernel collection", () => {
     expect(normalizeReading({ state: "mailbox_verified", snapshot, report: { sent: 50, spam: 0 } }))
       .toEqual({ state: "observed", metrics: { sent: 50, spam: 0, spam_pct: 0 }, snapshot, closed: true });
     expect(normalizeReading({ state: "site_login_required", snapshot }).snapshot).toBeNull();
+  });
+  it("copies visible evidence without interpreting the legend or exposing history", async () => {
+    const overview = "Reputation score\n97\nOutreach ready\nNot ready\nWarming up\nThis mailbox is ready for outreach.\nLast 7 days\nSent\n50\nReplies\n4\nSpam\n0%\nRecent mailbox history\nPRIVATE SUBJECT\nPRIVATE SNIPPET\nReputation score over time\nLast 30 days\nSetup & authentication\nDKIM record\nValid";
+    const original = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const body = { innerText: overview };
+    Object.defineProperty(globalThis, "document", { configurable: true, value: { body, querySelector: () => body } });
+    let url = "https://my.trulyinbox.com/";
+    const fakePage = {
+      url: () => url, goto: async (target: string) => { url = target; },
+      waitForTimeout: async () => {},
+      getByRole: () => ({ first: () => ({ isVisible: async () => false }) }),
+      evaluate: (f: () => unknown, arg?: unknown) => arg ? { href: "/email-accounts/7", measures: {} } : f(),
+    };
+    try {
+      const reading = await new Function("page", "email", "return (async()=>{" + trulyReader + "})()")(fakePage, claim.email);
+      expect(reading.state).toBe("mailbox_verified");
+      expect(reading.snapshot).toContain("Outreach ready\nNot ready\nWarming up");
+      expect(reading.snapshot).toContain("Spam\n0%");
+      expect(reading.snapshot).not.toContain("PRIVATE");
+      expect(reading.report).toBeNull(); // 0% isn't a count; Replies=4 must not become Spam.
+      expect(reading).not.toHaveProperty("ready");
+    } finally {
+      if (original) Object.defineProperty(globalThis, "document", original);
+      else Reflect.deleteProperty(globalThis, "document");
+    }
   });
   it("does not infer spam from deliverability or accept bad denominators", () => {
     expect(normalizeReading({ state: "mailbox_verified", measures: { Deliverability: "93%" } }).state).toBe("no_data");
