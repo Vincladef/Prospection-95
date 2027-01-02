@@ -8,11 +8,7 @@ const parisHour = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Paris", h
 export default async function syncTrulyRest(_request: Request, context: Context): Promise<Response> {
   // Netlify production schedule only. The two UTC candidates cover daylight saving;
   // the other invocation exits before reading a secret or making any network request.
-  const now = new Date();
-  // One owner-requested pass, 2 January 2027 at 16:00 Paris. This exception expires
-  // automatically even if the temporary cron candidate has not yet been removed.
-  const ownerRequestedPass = now.toISOString().startsWith("2027-01-02T15:0");
-  if (context.deploy?.context !== "production" || (parisHour.format(now) !== "08" && !ownerRequestedPass))
+  if (context.deploy?.context !== "production" || parisHour.format(new Date()) !== "08")
     return Response.json({ skipped: "outside_collection_window" });
   const key = process.env.KERNEL_API_KEY?.trim();
   if (!key) {
@@ -52,4 +48,4 @@ export default async function syncTrulyRest(_request: Request, context: Context)
   }
 }
 
-export const config: Config = { schedule: "0 6,7,15 * * *", background: true };
+export const config: Config = { schedule: "0 6,7 * * *", background: true };
