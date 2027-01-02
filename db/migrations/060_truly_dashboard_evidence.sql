@@ -14,8 +14,8 @@ LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,app AS $$
     SELECT a.id,a.kernel_binding,a.kernel_profile_id,a.email
     FROM app.gmail_accounts a
     LEFT JOIN LATERAL (
-      SELECT max(r.observed_at) FILTER (WHERE r.state='observed'
-        AND r.dashboard_text IS NOT NULL AND r.period='7d' AND r.metrics ?& ARRAY['sent','spam']) AS covered_at,
+      SELECT max(r.observed_at) FILTER (WHERE r.dashboard_text IS NOT NULL AND
+        (r.state='observed' OR r.dashboard_text ~* 'last 7 days')) AS covered_at,
         max(r.requested_at) FILTER (WHERE r.rest_day IS NOT NULL OR r.state='pending') AS attempted_at
       FROM app.truly_kernel_reports r WHERE r.account_id=a.id AND r.binding=a.kernel_binding
     ) latest ON true
