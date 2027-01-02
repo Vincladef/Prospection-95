@@ -2,11 +2,11 @@ import { trulyReader } from "./truly-rest-reader.mts";
 
 type Claim = { ticket: string; profile_id: string; email: string };
 type Metrics = { sent: number; spam: number; spam_pct?: number };
-type Result = { state: "observed" | "unavailable" | "no_data" | "expired" | "restricted"; metrics: Metrics | Record<string, never>; ready: boolean | null; closed: boolean };
+type Result = { state: "observed" | "unavailable" | "no_data" | "expired" | "restricted"; metrics: Metrics | Record<string, never>; snapshot: string | null; closed: boolean };
 type Api = (path: string, method?: "GET" | "POST" | "DELETE", payload?: object, ms?: number) => Promise<Response>;
 
 const dashboard = "https://my.trulyinbox.com/";
-const noReading = (state: Result["state"] = "unavailable"): Result => ({ state, metrics: {}, ready: null, closed: true });
+const noReading = (state: Result["state"] = "unavailable"): Result => ({ state, metrics: {}, snapshot: null, closed: true });
 function object(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
@@ -15,13 +15,14 @@ export function normalizeReading(raw: unknown): Result {
   if (x.state === "site_challenge") return noReading("restricted");
   if (x.state === "site_login_required") return noReading("expired");
   if (x.state !== "mailbox_verified") return noReading();
+  const snapshot = typeof x.snapshot === "string" && x.snapshot.trim() ? x.snapshot.slice(0, 12000) : null;
   const r = object(x.report);
   if (typeof r.sent !== "number" || typeof r.spam !== "number" ||
       !Number.isInteger(r.sent) || !Number.isInteger(r.spam) || r.sent < 0 ||
-      r.sent > 1e6 || r.spam < 0 || r.spam > r.sent) return noReading("no_data");
+      r.sent > 1e6 || r.spam < 0 || r.spam > r.sent) return { ...noReading("no_data"), snapshot };
   const metrics: Metrics = { sent: r.sent, spam: r.spam };
   if (r.sent > 0) metrics.spam_pct = Math.round(r.spam / r.sent * 10_000) / 100;
-  return { state: "observed", metrics, ready: typeof r.ready === "boolean" ? r.ready : null, closed: true };
+  return { state: "observed", metrics, snapshot, closed: true };
 }
 
 export function kernelApi(key: string): Api {
