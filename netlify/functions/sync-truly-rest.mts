@@ -18,14 +18,14 @@ export default async function syncTrulyRest(_request: Request, context: Context)
   try {
     const claims = await sqlQuery<Claim>("select ticket::text,profile_id,email from app.claim_truly_rest()");
     const api = kernelApi(key);
-    const total = { claimed: claims.length, observed: 0, missing: 0, failedWrites: 0, closeFailures: 0 };
+    const total = { claimed: claims.length, observed: 0, evidence: 0, missing: 0, failedWrites: 0, closeFailures: 0 };
     // Two short, read-only sessions at a time; each session is closed in its own finally block.
     for (let i = 0; i < claims.length; i += 2) {
       await Promise.all(claims.slice(i, i + 2).map(async (claim) => {
         const r = await collectTruly(api, claim);
         if (!r.closed) total.closeFailures++;
-        const args = [claim.ticket, r.state, JSON.stringify(r.metrics), r.ready] as const;
-        const statement = "select app.finish_truly_rest($1::uuid,$2::text,$3::jsonb,$4::boolean) as ok";
+        const args = [claim.ticket, r.state, JSON.stringify(r.metrics), r.snapshot] as const;
+        const statement = "select app.finish_truly_rest_with_snapshot($1::uuid,$2::text,$3::jsonb,$4::text) as ok";
         let saved: { ok: boolean } | null = null;
         try {
           saved = await sqlOne<{ ok: boolean }>(statement, args);
@@ -33,8 +33,11 @@ export default async function syncTrulyRest(_request: Request, context: Context)
           try { saved = await sqlOne<{ ok: boolean }>(statement, args); } catch { /* same ticket, no effects to replay */ }
         }
         if (!saved?.ok) total.failedWrites++;
-        else if (r.state === "observed") total.observed++;
-        else total.missing++;
+        else {
+          if (r.snapshot) total.evidence++;
+          if (r.state === "observed") total.observed++;
+          else total.missing++;
+        }
       }));
     }
     console.info("worker_truly_rest", total);
