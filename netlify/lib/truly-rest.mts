@@ -77,8 +77,8 @@ export async function collectTruly(api: Api, claim: Claim): Promise<Result> {
     if (!session) return result;
     const response = await api("/browsers/" + encodeURIComponent(session) + "/playwright/execute", "POST", {
       code: "const email=" + JSON.stringify(claim.email) + ";\n" + trulyReader,
-      timeout_sec: 31,
-    }, 34000);
+      timeout_sec: 43,
+    }, 46000);
     if (response.ok) {
       const reading = object(await response.json());
       if (reading.success !== false) {
