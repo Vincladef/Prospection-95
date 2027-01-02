@@ -57,7 +57,7 @@ async function resolveProfile(api: Api, profile: string): Promise<string | null>
   return matches.length === 1 && typeof matches[0].id === "string" ? matches[0].id : null;
 }
 
-export async function collectTruly(api: Api, claim: Claim): Promise<Result> {
+export async function collectTruly(api: Api, claim: Claim, includeTrend = false): Promise<Result> {
   let session = "";
   let result = noReading();
   try {
@@ -76,9 +76,9 @@ export async function collectTruly(api: Api, claim: Claim): Promise<Result> {
     session = typeof b.session_id === "string" ? b.session_id : "";
     if (!session) return result;
     const response = await api("/browsers/" + encodeURIComponent(session) + "/playwright/execute", "POST", {
-      code: "const email=" + JSON.stringify(claim.email) + ";\n" + trulyReader,
-      timeout_sec: 43,
-    }, 46000);
+      code: "const email=" + JSON.stringify(claim.email) + ";\nconst includeTrend="+String(includeTrend)+";\n" + trulyReader,
+      timeout_sec: includeTrend ? 56 : 43,
+    }, includeTrend ? 59000 : 46000);
     if (response.ok) {
       const reading = object(await response.json());
       if (reading.success !== false) {
